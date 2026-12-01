@@ -78,7 +78,14 @@ const EN = {
     `${name} could not be shown in this window, so ${host} opened it in its own Orca window.`,
   noWorktreesMatch: 'No worktrees match',
   noStatusSource: 'Agent status is unavailable, so the status chips are hidden.',
-  hostLocal: 'this computer'
+  hostLocal: 'this computer',
+  markAllSeen: 'Mark all seen',
+  markingSeen: 'Marking…',
+  leaveScope: 'Show all hosts again',
+  scopeBar: 'Host scope',
+  scopeEnter: (host: string) => `Show only these on ${host}`,
+  scopeLeave: 'Leave this view',
+  markSeenFailed: (failed: number, total: number) => `Could not mark ${failed} of ${total} ${total === 1 ? 'worktree' : 'worktrees'} as seen`
 }
 
 export type Strings = typeof EN
@@ -157,7 +164,19 @@ const ZH: Strings = {
   openedRemote: (host, name) => `${name} 无法在本窗口显示，已由 ${host} 在它自己的 Orca 窗口中打开。`,
   noWorktreesMatch: '没有匹配的工作区',
   noStatusSource: '读取不到 agent 状态，已隐藏状态标签。',
-  hostLocal: '本机'
+  hostLocal: '本机',
+  markAllSeen: '全部标为已读',
+  markingSeen: '正在标记…',
+  leaveScope: '重新显示所有主机',
+  scopeBar: '主机视图',
+  scopeEnter: (host) => `只看 ${host} 上的这些`,
+  scopeLeave: '退出此视图',
+  markSeenFailed: (failed, total) => `${total} 个工作区中有 ${failed} 个没能标为已读`
+}
+
+/** What the scope bar announces and shows: the host, the statuses (one by name, several as glyphs only), and how many. */
+export function scopeLabel(t: Strings, host: string, statuses: readonly WorktreeStatus[], count: number): string {
+  return `${t.scopeBar}: ${host}, ${statuses.map((status) => statusName(t, status)).join(', ')}, ${count}`
 }
 
 /** The name and count a status chip announces, e.g. "Needs you: 3". */

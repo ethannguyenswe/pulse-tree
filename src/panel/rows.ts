@@ -12,6 +12,8 @@ export interface Row {
   readonly expanded: boolean
   /** True under an offline host: the row shows last-known status, muted. */
   readonly offline: boolean
+  /** A row kept in a host scope after its status stopped matching: it shows its new glyph, muted. */
+  readonly muted: boolean
 }
 
 /** Stored collapse keys in host-prefixed form, without duplicates. */
@@ -101,8 +103,12 @@ export function visibleRows(
   nodes: readonly TreeNode[],
   collapsed: ReadonlySet<string>,
   filter = '',
-  statuses: StatusFilter = null
+  statuses: StatusFilter = null,
+  scope: HostScopeView | null = null
 ): Row[] {
+  if (scope && nodes.some((node) => node.kind === 'host' && node.hostId === scope.hostId)) {
+    return scopedRows(nodes, filter, scope)
+  }
   const filtering = filter.trim().length > 0 || statusFilterActive(statuses)
   const holds = new Map(nodes.map((node) => [node.key, node.children.length]))
   const walk = (list: readonly TreeNode[], ancestors: readonly string[], offline: boolean): Row[] =>
@@ -113,11 +119,11 @@ export function visibleRows(
       const expanded = expandable && ((filtering && !host) || !collapsed.has(node.key))
       // Under an offline host (and on its own row) everything shows muted, with last-known status.
       const dark = offline || (host && node.online === false)
-      const row: Row = { node, depth: ancestors.length, ancestors, expandable, expanded, offline: dark }
+      const row: Row = { node, depth: ancestors.length, ancestors, expandable, expanded, offline: dark, muted: false }
       if (!expanded) return [row]
       const below = [...ancestors, node.key]
       if (host && node.children.length === 0) {
-        return [row, { node: emptyNode(node), depth: below.length, ancestors: below, expandable: false, expanded: false, offline: dark }]
+        return [row, { node: emptyNode(node), depth: below.length, ancestors: below, expandable: false, expanded: false, offline: dark, muted: false }]
       }
       return [row, ...walk(node.children, below, dark)]
     })
@@ -214,6 +220,148 @@ export function containerKeys(nodes: readonly TreeNode[]): string[] {
  */
 export function anyExpanded(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): boolean {
   return containerKeys(nodes).some((key) => !collapsed.has(key))
+}
+
+// ---------------------------------------------------------------- host scope
+
+/** A temporary view of one host's worktrees with chosen statuses. It replaces the status filter while open and is never stored. */
+export interface HostScope {
+  readonly hostId: string
+  readonly statuses: ReadonlySet<WorktreeStatus>
+}
+
+/** A scope with the worktrees listed so far: those that matched when it opened or entered it since, which stay until it is left. */
+export interface HostScopeView extends HostScope {
+  readonly listed: ReadonlySet<string>
+}
+
+export type ScopeAction =
+  | { readonly type: 'chip'; readonly hostId: string; readonly status: WorktreeStatus; readonly alt: boolean }
+  /** A global status chip (or All) was pressed: the scope ends and the global filter applies. */
+  | { readonly type: 'global' }
+  /** Escape, or the scope bar's close button. */
+  | { readonly type: 'leave' }
+
+/**
+ * What the scope is after an action. A plain click on a host's status chip scopes to that status, or leaves when
+ * that host's chip is already the pressed one; Alt/Option+click adds or removes a status in the scope of the same
+ * host (leaving when none is left), and starts a scope with that status anywhere else.
+ */
+export function reduceScope(scope: HostScope | null, action: ScopeAction): HostScope | null {
+  if (action.type !== 'chip') return null
+  const { hostId, status } = action
+  const same = scope !== null && scope.hostId === hostId
+  if (!action.alt) return same && scope.statuses.has(status) ? null : { hostId, statuses: new Set([status]) }
+  if (!same) return { hostId, statuses: new Set([status]) }
+  const next = new Set(scope.statuses)
+  if (!next.delete(status)) next.add(status)
+  return next.size === 0 ? null : { hostId, statuses: new Set(STATUSES.filter((one) => next.has(one))) }
+}
+
+interface ScopeEntry {
+  /** The worktree as a flat row shows it: its name, with the project it belongs to where the branch normally is. */
+  readonly node: TreeNode
+  readonly source: TreeNode
+  readonly project: string | null
+}
+
+/** Every worktree under a host that has a status, with the project it sits in (none when the project row is the worktree). */
+function hostWorktrees(host: TreeNode): ScopeEntry[] {
+  const walk = (nodes: readonly TreeNode[], project: string | null): ScopeEntry[] =>
+    nodes.flatMap((node) => {
+      const own = node.kind === 'repo' || node.kind === 'home' ? node.label : project
+      const entry: ScopeEntry[] =
+        node.workspaceId !== null && node.status !== null
+          ? [{ node: { ...node, detail: node.kind === 'worktree' ? own : null, children: [] }, source: node, project: node.kind === 'worktree' ? own : null }]
+          : []
+      return [...entry, ...walk(node.children, own)]
+    })
+  return walk(host.children, null)
+}
+
+function findHost(nodes: readonly TreeNode[], hostId: string): TreeNode | undefined {
+  return nodes.find((node) => node.kind === 'host' && node.hostId === hostId)
+}
+
+/** Most recent status change first; rows with no known time last, then by name. */
+function bySince(a: ScopeEntry, b: ScopeEntry): number {
+  const left = a.node.statusSince ?? -Infinity
+  const right = b.node.statusSince ?? -Infinity
+  if (left !== right) return left < right ? 1 : -1
+  return byName(a.node, b.node)
+}
+
+function byName(a: TreeNode, b: TreeNode): number {
+  return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }) || a.key.localeCompare(b.key)
+}
+
+/** Keys of the worktrees on the scoped host whose status is in the scope right now. */
+export function scopeKeys(nodes: readonly TreeNode[], scope: HostScope): ReadonlySet<string> {
+  const host = findHost(nodes, scope.hostId)
+  return new Set(host ? hostWorktrees(host).filter(({ node }) => node.status !== null && scope.statuses.has(node.status)).map(({ node }) => node.key) : [])
+}
+
+/**
+ * The listed set after a data update: what was listed (minus what no longer exists) plus every worktree that now
+ * matches, so a row that stops matching stays until the scope is left. The same set comes back when nothing changed.
+ */
+export function growListed(nodes: readonly TreeNode[], scope: HostScope, listed: ReadonlySet<string>): ReadonlySet<string> {
+  const host = findHost(nodes, scope.hostId)
+  const present = new Set(host ? hostWorktrees(host).map(({ node }) => node.key) : [])
+  const next = new Set([...listed].filter((key) => present.has(key)))
+  for (const key of scopeKeys(nodes, scope)) next.add(key)
+  return next.size === listed.size && [...next].every((key) => listed.has(key)) ? listed : next
+}
+
+/** How many worktrees on the scoped host have a scoped status right now (what the scope bar counts). */
+export function scopeCount(nodes: readonly TreeNode[], scope: HostScope): number {
+  return scopeKeys(nodes, scope).size
+}
+
+/** True when the host (and so a scope on it) is still in the tree. */
+export function scopeExists(nodes: readonly TreeNode[], scope: HostScope): boolean {
+  return findHost(nodes, scope.hostId) !== undefined
+}
+
+/** The listed worktrees of a scoped host as flat rows, most recent status change first; the text filter applies. */
+function scopedEntries(host: TreeNode, filter: string, scope: HostScopeView): { node: TreeNode; muted: boolean }[] {
+  const needle = filter.trim().toLowerCase()
+  const hostMatches = needle !== '' && matches(host, needle)
+  return hostWorktrees(host)
+    .filter(({ node }) => (node.status !== null && scope.statuses.has(node.status)) || scope.listed.has(node.key))
+    .filter(({ source, project }) => needle === '' || hostMatches || matches(source, needle) || (project?.toLowerCase().includes(needle) ?? false))
+    .sort(bySince)
+    .map(({ node }) => ({ node, muted: node.status === null || !scope.statuses.has(node.status) }))
+}
+
+/**
+ * The rows of a host scope: every host as a summary row (the other hosts closed, whatever the stored collapse
+ * state, which is not touched), and under the scoped host a flat list of its worktrees.
+ */
+function scopedRows(nodes: readonly TreeNode[], filter: string, scope: HostScopeView): Row[] {
+  return nodes.flatMap((node): Row[] => {
+    if (node.kind !== 'host') return []
+    const offline = node.online === false
+    if (node.hostId !== scope.hostId) {
+      return [{ node, depth: 0, ancestors: [], expandable: node.children.length > 0, expanded: false, offline, muted: false }]
+    }
+    const host: Row = { node, depth: 0, ancestors: [], expandable: true, expanded: true, offline, muted: false }
+    const below = [node.key]
+    const entries = scopedEntries(node, filter, scope)
+    if (entries.length === 0) return [host, { node: emptyNode(node), depth: 1, ancestors: below, expandable: false, expanded: false, offline, muted: false }]
+    return [host, ...entries.map(({ node: entry, muted }): Row => ({ node: entry, depth: 1, ancestors: below, expandable: false, expanded: false, offline, muted }))]
+  })
+}
+
+/**
+ * The row n / p (and Jump, in a scope) goes to: the next or previous key, wrapping round; the first (n) or last (p)
+ * when `at` is not listed.
+ */
+export function stepListed(keys: readonly string[], at: string | null, direction: 1 | -1): string | null {
+  if (keys.length === 0) return null
+  const index = at === null ? -1 : keys.indexOf(at)
+  if (index < 0) return direction === 1 ? keys[0] : keys[keys.length - 1]
+  return keys[(index + direction + keys.length) % keys.length]
 }
 
 // ---------------------------------------------------------------- agent status

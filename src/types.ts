@@ -24,7 +24,7 @@ export interface HostInfo {
   readonly name: string
   readonly kind: HostKind
   readonly online: boolean
-  /** Muted text beside the name: `local`, `ssh`, `server · <name>`. The panel shows `offline · <ago>` instead when offline. */
+  /** Muted text beside the name: `local`, `ssh`, `server` (a paired server's name is its address, so the row already shows it). The panel shows `offline · <ago>` instead when offline. */
   readonly detail: string
   /** When the host was last reachable (ms); null when never seen this session. */
   readonly lastSeenAt: number | null

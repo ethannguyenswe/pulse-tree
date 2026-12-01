@@ -69,6 +69,14 @@ export function parseCliWorktree(value: unknown): WorktreeInfo | null {
 
 // ---------------------------------------------------------------- hosts
 
+/**
+ * The muted text beside a paired server's name: `server`, plus its address when that is not the name already shown.
+ * `orca host list` names a server by its address and gives no other, so today this is `server`.
+ */
+export function serverDetail(name: string, address: string | null): string {
+  return address !== null && address !== name ? `server · ${address}` : 'server'
+}
+
 /** One entry of `orca host list --json`; null when it is not a machine this panel understands. */
 export function parseHost(value: unknown): HostInfo | null {
   if (!isObject(value)) return null
@@ -80,7 +88,7 @@ export function parseHost(value: unknown): HostInfo | null {
   const name = str(value.name) ?? id
   if (value.kind === 'ssh') return { id, name, kind: 'ssh', online: value.connected === true, detail: 'ssh', lastSeenAt: null }
   // A paired server counts as online until a fetch from it fails or its status says otherwise.
-  if (value.kind === 'environment') return { id, name, kind: 'environment', online: true, detail: `server · ${name}`, lastSeenAt: null }
+  if (value.kind === 'environment') return { id, name, kind: 'environment', online: true, detail: serverDetail(name, str(value.address)), lastSeenAt: null }
   return null
 }
 

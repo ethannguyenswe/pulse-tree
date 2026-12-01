@@ -3,14 +3,15 @@ import type {} from 'orca/frame'
 import '../protocol'
 import { withHostNode } from '../tree'
 import { STATUSES, type ProjectTree, type TreeNode, type WorktreeStatus } from '../types'
-import { strings } from './i18n'
-import { icon, setIcon, type IconName } from './icons'
+import { scopeLabel, statusName, strings } from './i18n'
+import { icon, setIcon, statusGlyph, type IconName } from './icons'
 import {
   activeGuideKey,
   anyExpanded,
   chipCounts,
   containerKeys,
   focusedWorkspaceId,
+  growListed,
   jumpPosition,
   migrateCollapsed,
   navigate,
@@ -20,19 +21,26 @@ import {
   pathTo,
   planJump,
   pressStatus,
+  reduceScope,
+  scopeCount,
+  scopeExists,
+  scopeKeys,
   selectedStatuses,
   statusCounts,
   statusFilterActive,
+  stepListed,
   visibleRows,
   type FocusedWorkspace,
+  type HostScope,
   type NavKey,
-  type Row
+  type Row,
+  type ScopeAction
 } from './rows'
 import { openMenu, type MenuEntry } from './contextMenu'
 import { openCreateDialog, openDeleteDialog } from './dialogs'
 import { CSS } from './style'
 import { chipButton, refreshAges, renderMessage, renderRows, setChipCount } from './view'
-import { childTargets, descendantTargets, menuItems, targetOf } from '../worktrees'
+import { childTargets, descendantTargets, menuItems, targetOf, type Target } from '../worktrees'
 
 const COLLAPSED_KEY = 'collapsed'
 /** Where an earlier version kept per-row background colours; deleted once on load. */
@@ -57,6 +65,12 @@ interface State {
   readonly selectedKey: string | null
   readonly currentWorkspaceId: string | null
   readonly focused: FocusedWorkspace | null
+  /** The open host scope, or none. Never stored: it replaces the status filter while it lasts, and the filter is untouched. */
+  readonly scope: HostScope | null
+  /** Keys of the worktrees the scope lists: what matched when it opened or since, which stay until it is left. */
+  readonly listed: ReadonlySet<string>
+  /** Mark all seen is running. */
+  readonly markingSeen: boolean
 }
 
 const t = strings(orca.locale)
@@ -69,7 +83,10 @@ let state: State = {
   jumpKey: null,
   selectedKey: null,
   currentWorkspaceId: null,
-  focused: null
+  focused: null,
+  scope: null,
+  listed: new Set(),
+  markingSeen: false
 }
 let rows: Row[] = []
 
@@ -126,6 +143,26 @@ jumpButton.type = 'button'
 jumpButton.addEventListener('click', () => jump())
 attention.append(attentionText, jumpButton)
 
+// The scope bar: shown only while a host scope is open, under the chips.
+const scopeBar = document.createElement('div')
+scopeBar.className = 'scopebar'
+scopeBar.hidden = true
+scopeBar.setAttribute('role', 'group')
+const scopeText = document.createElement('span')
+scopeText.className = 'text'
+const markSeenButton = document.createElement('button')
+markSeenButton.type = 'button'
+markSeenButton.className = 'btn'
+markSeenButton.addEventListener('click', () => void markAllSeen())
+const scopeClose = document.createElement('button')
+scopeClose.type = 'button'
+scopeClose.className = 'close'
+scopeClose.textContent = '✕'
+scopeClose.title = t.scopeLeave
+scopeClose.setAttribute('aria-label', t.scopeLeave)
+scopeClose.addEventListener('click', () => setScope(null))
+scopeBar.append(scopeText, markSeenButton, scopeClose)
+
 // The status chips: one click shows or hides a status, Option/Alt+click shows only that one.
 const chipRow = document.createElement('div')
 chipRow.className = 'chiprow'
@@ -136,12 +173,12 @@ chipRow.setAttribute('aria-label', t.statusFilter)
 const statusChips = new Map<WorktreeStatus, HTMLButtonElement>()
 for (const status of STATUSES) {
   const button = chipButton(status, 0, t)
-  button.addEventListener('click', (event) => setStatuses(pressStatus(state.statuses, status, event.altKey)))
+  button.addEventListener('click', (event) => pressGlobalChip(status, event.altKey))
   // Alt+Enter is "only" from the keyboard; a plain Enter or Space is an ordinary click.
   button.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || !event.altKey) return
     event.preventDefault()
-    setStatuses(pressStatus(state.statuses, status, true))
+    pressGlobalChip(status, true)
   })
   statusChips.set(status, button)
   chipRow.appendChild(button)
@@ -154,10 +191,13 @@ allChip.textContent = t.statusAll
 allChip.title = t.showAll
 allChip.setAttribute('aria-label', t.showAll)
 allChip.hidden = true
-allChip.addEventListener('click', () => setStatuses(new Set(STATUSES)))
+allChip.addEventListener('click', () => {
+  setScope(reduceScope(state.scope, { type: 'global' }))
+  setStatuses(new Set(STATUSES))
+})
 chipRow.appendChild(allChip)
 
-document.body.append(toolbar, chipRow, attention, treeEl, footer)
+document.body.append(toolbar, chipRow, scopeBar, attention, treeEl, footer)
 
 // ---------------------------------------------------------------- state
 
@@ -237,10 +277,13 @@ function render(reveal = false): void {
   updateFooter()
   updateStatusControls()
   if (!state.tree) {
+    scopeBar.hidden = true
     renderMessage(treeEl, state.error ? `${t.loadFailed}: ${state.error}` : t.loading, state.error !== null)
     return
   }
-  rows = visibleRows(state.tree.nodes, state.collapsed, state.filter, statusFilter())
+  const scope = state.scope ? { ...state.scope, listed: state.listed } : null
+  rows = visibleRows(state.tree.nodes, state.collapsed, state.filter, statusFilter(), scope)
+  updateScopeBar()
   if (rows.length === 0) {
     renderMessage(treeEl, state.filter || statusFilterActive(statusFilter()) ? t.noMatch : t.empty)
     return
@@ -253,6 +296,7 @@ function render(reveal = false): void {
       currentWorkspaceId: state.currentWorkspaceId,
       activeGuideKey: activeGuideKey(rows, state.selectedKey),
       hasStatus: state.tree.hasStatus,
+      scope: state.scope,
       now: Date.now(),
       hostNames: new Map(state.tree.nodes.flatMap((node) => (node.kind === 'host' && node.hostId ? [[node.hostId, node.label] as const] : []))),
       reveal
@@ -261,11 +305,134 @@ function render(reveal = false): void {
   )
 }
 
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+/** The state with its host scope kept honest: gone when its host is, listing every row that has matched since it opened. */
+function withScope(next: State): State {
+  const { scope, tree } = next
+  if (!scope) return next.listed.size > 0 ? { ...next, listed: NO_KEYS } : next
+  if (!tree || !tree.hasStatus || !scopeExists(tree.nodes, scope)) return { ...next, scope: null, listed: NO_KEYS }
+  const listed = growListed(tree.nodes, scope, next.listed)
+  return listed === next.listed ? next : { ...next, listed }
+}
+
 function setState(next: Partial<State>): void {
   // Scroll only when the selection moved: a background update must leave the scroll where the user put it.
   const reveal = 'selectedKey' in next && next.selectedKey !== state.selectedKey
-  state = { ...state, ...next }
+  state = withScope({ ...state, ...next })
   render(reveal)
+}
+
+/** Where the tree was when a scope opened, so leaving it puts the scroll and the selection back. */
+let scopeReturn: { readonly scrollTop: number; readonly selectedKey: string | null } | null = null
+
+/** Opens, changes or (with null) leaves the host scope. Nothing here is stored. */
+function setScope(next: HostScope | null): void {
+  const previous = state.scope
+  if (previous === next) return
+  if (previous === null && next !== null) scopeReturn = { scrollTop: treeEl.scrollTop, selectedKey: state.selectedKey }
+  setState({ scope: next, listed: next && state.tree ? scopeKeys(state.tree.nodes, next) : NO_KEYS })
+  if (next !== null) {
+    if (previous?.hostId !== next.hostId) treeEl.scrollTop = 0
+    return
+  }
+  const back = scopeReturn
+  scopeReturn = null
+  if (!back) return
+  // The tree is back: where it was, unless the selection moved while scoped (then the selected row is brought into view).
+  if (back.selectedKey === state.selectedKey) treeEl.scrollTop = back.scrollTop
+  else treeEl.querySelector('.row.selected')?.scrollIntoView({ block: 'nearest' })
+}
+
+function pressHostChip(hostId: string | undefined, status: string | undefined, alt: boolean, fromKeyboard: boolean): void {
+  const known = STATUSES.find((one) => one === status)
+  if (!hostId || !known) return
+  const action: ScopeAction = { type: 'chip', hostId, status: known, alt }
+  setScope(reduceScope(state.scope, action))
+  // The row was redrawn: a keyboard user stays on the chip that was pressed.
+  if (fromKeyboard) {
+    treeEl.querySelector<HTMLElement>(`.host-chip[data-host="${globalThis.CSS.escape(hostId)}"][data-status="${known}"]`)?.focus()
+  }
+}
+
+/** A global status chip: leaves the scope, then applies as usual (click toggles, Alt/Option+click shows only that status). */
+function pressGlobalChip(status: WorktreeStatus, only: boolean): void {
+  setScope(reduceScope(state.scope, { type: 'global' }))
+  setStatuses(pressStatus(state.statuses, status, only))
+}
+
+/** The scope bar: `<host> · <glyph> <Status> · <count>`, several statuses as glyphs only; Mark all seen is off with nothing to mark. */
+function updateScopeBar(): void {
+  const scope = state.scope
+  scopeBar.hidden = scope === null
+  if (!scope || !state.tree) return
+  const host = state.tree.nodes.find((node) => node.kind === 'host' && node.hostId === scope.hostId)
+  const statuses = STATUSES.filter((status) => scope.statuses.has(status))
+  const count = scopeCount(state.tree.nodes, scope)
+  const hostName = host?.label ?? ''
+  const label = scopeLabel(t, hostName, statuses, count)
+  if (scopeBar.getAttribute('aria-label') !== label) {
+    scopeBar.setAttribute('aria-label', label)
+    const name = document.createElement('span')
+    name.className = 'host'
+    name.textContent = hostName
+    const glyphs = document.createElement('span')
+    glyphs.className = 'glyphs'
+    for (const status of statuses) glyphs.appendChild(statusGlyph(status))
+    if (statuses.length === 1) glyphs.append(statusName(t, statuses[0]))
+    const number = document.createElement('span')
+    number.className = 'count'
+    number.textContent = String(count)
+    const separator = (): HTMLElement => {
+      const dot = document.createElement('span')
+      dot.className = 'sep'
+      dot.textContent = '·'
+      return dot
+    }
+    scopeText.replaceChildren(name, separator(), glyphs, separator(), number)
+  }
+  const text = state.markingSeen ? t.markingSeen : t.markAllSeen
+  if (markSeenButton.textContent !== text) markSeenButton.textContent = text
+  markSeenButton.disabled = state.markingSeen || host?.online === false || listedTargets().length === 0
+}
+
+/** The worktrees the scope lists right now (the text filter applies), as the CLI names them. */
+function listedTargets(): Target[] {
+  return rows.flatMap((row) => {
+    const target = row.node.kind === 'host' || row.node.kind === 'empty' ? null : targetOf(row.node)
+    return target ? [target] : []
+  })
+}
+
+/** Mark all seen: `orca worktree set --read` for every listed worktree. Their rows stay listed; the acks watcher turns Done into Idle. */
+async function markAllSeen(): Promise<void> {
+  const scope = state.scope
+  const targets = listedTargets()
+  if (!scope || state.markingSeen || targets.length === 0) return
+  setState({ markingSeen: true })
+  try {
+    const result = await orca.plugin.request('worktree.markRead', { hostId: scope.hostId, targets }, { timeoutMs: SLOW_REQUEST_MS })
+    if (result.failed.length > 0) {
+      const shown = result.failed.slice(0, 3).map((one) => `${one.name}: ${one.message}`)
+      notify(t.markSeenFailed(result.failed.length, result.total), [...shown, ...(result.failed.length > 3 ? ['…'] : [])].join('\n'))
+    }
+  } catch (error: unknown) {
+    notify(t.markSeenFailed(targets.length, targets.length), errorText(error))
+  } finally {
+    setState({ markingSeen: false })
+    void refreshHost(scope.hostId)
+    reloadSoon()
+  }
+}
+
+/** n / p (and Jump, in a scope): select the next or previous listed worktree and open it. */
+function stepScope(direction: 1 | -1): void {
+  const listed = rows.filter((row) => row.node.kind !== 'host' && row.node.kind !== 'empty' && row.node.workspaceId !== null)
+  const key = stepListed(listed.map((row) => row.node.key), state.selectedKey, direction)
+  const row = listed.find((candidate) => candidate.node.key === key)
+  if (!row) return
+  setState({ selectedKey: row.node.key })
+  void open(row.node)
 }
 
 function setCollapsed(collapsed: ReadonlySet<string>): void {
@@ -285,6 +452,11 @@ function setStatuses(statuses: ReadonlySet<WorktreeStatus>): void {
 /** Goes to the next worktree that needs the user, opening what hides it, and selects and scrolls to it. */
 function jump(): void {
   if (!state.tree) return
+  // In a host scope Jump is n: the next listed worktree, not the next one that needs the user somewhere else.
+  if (state.scope) {
+    stepScope(1)
+    return
+  }
   const plan = planJump(state.tree.nodes, state.jumpKey, state.collapsed, state.statuses, state.filter)
   if (!plan) return
   const collapsedChanged = plan.collapsed.size !== state.collapsed.size
@@ -574,9 +746,21 @@ function activate(row: Row): void {
 
 treeEl.addEventListener('click', (event) => {
   const target = event.target instanceof Element ? event.target : null
+  const chip = target?.closest<HTMLElement>('.host-chip')
+  if (chip) {
+    // A click with no pointer (Enter or Space on the focused chip) reports a detail of 0.
+    pressHostChip(chip.dataset.host, chip.dataset.status, event.altKey, event.detail === 0)
+    return
+  }
   const rowEl = target?.closest<HTMLElement>('.row')
   const row = rows.find((candidate) => candidate.node.key === rowEl?.dataset.key)
   if (!row) return
+  // A host row in a scope brings the tree back; the stored collapse state is not touched by it.
+  if (state.scope && row.node.kind === 'host') {
+    setScope(null)
+    setState({ selectedKey: row.node.key })
+    return
+  }
   if (target?.closest('.twistie') && row.expandable) {
     setState({ selectedKey: row.node.key })
     toggle(row.node.key, !row.expanded)
@@ -604,6 +788,15 @@ const NAV_KEYS: Record<string, NavKey> = {
 }
 
 treeEl.addEventListener('keydown', (event) => {
+  // A host's status chip is a button: Enter and Space press it (Alt+Enter opens a scope with only that status added or removed).
+  const chip = event.target instanceof Element ? event.target.closest<HTMLElement>('.host-chip') : null
+  if (chip) {
+    if (event.key === 'Enter' && event.altKey) {
+      event.preventDefault()
+      pressHostChip(chip.dataset.host, chip.dataset.status, true, true)
+    }
+    return
+  }
   const nav = NAV_KEYS[event.key]
   if (nav) {
     event.preventDefault()
@@ -636,8 +829,30 @@ search.addEventListener('keydown', (event) => {
     treeEl.focus()
     setState({ selectedKey: state.selectedKey ?? rows[0]?.node.key ?? null })
   } else if (event.key === 'Escape') {
+    // The first Escape clears the text; with none left it leaves the host scope.
+    if (search.value === '' && state.scope) setScope(null)
     search.value = ''
     setState({ filter: '' })
+  }
+})
+
+/** Typing somewhere: n and p are letters there, not shortcuts. */
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+}
+
+// In a host scope: Escape leaves it, n / p move to the next / previous listed worktree and open it. A menu or dialog that
+// is open takes Escape first (a dialog stops it before it gets here; the check covers the rest).
+document.addEventListener('keydown', (event) => {
+  if (!state.scope || event.defaultPrevented || event.ctrlKey || event.metaKey) return
+  if (document.querySelector('.overlay, .ctx')) return
+  if (event.key === 'Escape') {
+    if (event.target === search) return
+    event.preventDefault()
+    setScope(null)
+  } else if ((event.key === 'n' || event.key === 'p') && !event.altKey && !isTyping(event.target)) {
+    event.preventDefault()
+    stepScope(event.key === 'n' ? 1 : -1)
   }
 })
 

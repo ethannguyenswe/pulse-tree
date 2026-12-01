@@ -10,6 +10,8 @@ import {
   createArgs,
   deleteSteps,
   forceReason,
+  mapLimit,
+  markReadArgs,
   parseAgents,
   parseCreated,
   reach,
@@ -20,6 +22,7 @@ import {
   type CreateInput,
   type DeleteChoice,
   type DeleteOutcome,
+  type MarkReadOutcome,
   type Target
 } from './worktrees'
 
@@ -28,6 +31,8 @@ const REMOVE_TIMEOUT_MS = 100_000
 const CREATE_TIMEOUT_MS = 110_000
 const QUERY_TIMEOUT_MS = 15_000
 const GIT_TIMEOUT_MS = 10_000
+/** Mark all seen asks for this many worktrees at once: quick, and gentle on a paired server. */
+const MARK_READ_PARALLEL = 4
 const CLI_MAX_BUFFER = 32 * 1024 * 1024
 
 interface Ran {
@@ -69,6 +74,16 @@ export async function deleteWorktree(
     }
   }
   return { ok: true }
+}
+
+/** `orca worktree set --read` for each worktree, a few at a time; says which ones the CLI refused, in its own words. */
+export async function markRead(hostId: string | null, targets: readonly Target[]): Promise<MarkReadOutcome> {
+  const { cli, environment } = routeTo(hostId)
+  const answers = await mapLimit(targets, MARK_READ_PARALLEL, async (target) => ({ target, outcome: await runResult(cli, markReadArgs(target, environment), QUERY_TIMEOUT_MS) }))
+  return {
+    total: targets.length,
+    failed: answers.flatMap(({ target, outcome }) => ('message' in outcome ? [{ name: target.name, message: outcome.message }] : []))
+  }
 }
 
 /** Creates a child worktree (starting the agent, if one is chosen) and says what it is called, so it can be opened. */

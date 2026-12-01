@@ -190,12 +190,14 @@ body {
 .conn.on { background: var(--host-online); }
 .conn.off { background: var(--host-offline); }
 /* Under an offline host: muted, last-known status, nothing moving. */
-.row.offline { color: var(--orca-muted-foreground); }
-.row.offline .icon { color: var(--orca-muted-foreground); }
-.row.offline .status .glyph { opacity: 0.55; }
+.row.offline, .row.muted { color: var(--orca-muted-foreground); }
+.row.offline .icon, .row.muted .icon { color: var(--orca-muted-foreground); }
+.row.offline .status .glyph, .row.muted .status .glyph { opacity: 0.55; }
 .row.offline .chips { opacity: 0.6; }
-.row.offline .status .g-needs::after, .row.offline .g-working svg { animation: none; }
-.row.offline .needs-text { color: inherit; }
+.row.offline .status .g-needs::after, .row.offline .g-working svg,
+.row.muted .status .g-needs::after, .row.muted .g-working svg { animation: none; }
+.row.offline .needs-text, .row.muted .needs-text { color: inherit; font-weight: 400; }
+.row.muted .label { font-weight: 400; }
 .row.kind-empty { color: var(--orca-muted-foreground); font-size: 12px; font-style: italic; cursor: default; }
 .row.kind-empty:hover { background: transparent; }
 .row.needs .label { font-weight: 600; }
@@ -286,9 +288,36 @@ body {
 .chip-btn.hidden-status { opacity: 0.5; border-style: dashed; border-color: var(--orca-muted-foreground); background: transparent; }
 .chip-btn.needs.hidden-status { color: var(--orca-muted-foreground); }
 .chip-btn.all { padding: 0 6px; color: var(--orca-foreground); border-style: solid; border-color: var(--orca-border); }
+/* A status chip on a host row opens that host's scope; pressed while it is the open one. */
+.host-chip[aria-pressed='true'] { border-color: var(--orca-muted-foreground); background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.host-chip.needs[aria-pressed='true'] { border-color: var(--st-needs-text); background: var(--st-needs-strong); color: var(--st-needs-text); }
+.host-chip { font-weight: inherit; }
+.host-chip.needs { font-weight: 700; }
 @media (prefers-reduced-motion: reduce) {
   .status .g-needs::after, .g-working svg { animation: none; }
 }
+/* The scope bar: which host and statuses the tree is limited to, with Mark all seen and a close button. */
+.scopebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 4px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 5px;
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  font-size: 12px;
+}
+.scopebar[hidden] { display: none; }
+.scopebar .text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden; white-space: nowrap; }
+.scopebar .host { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.scopebar .sep { color: var(--orca-muted-foreground); }
+.scopebar .glyphs { display: inline-flex; align-items: center; gap: 4px; }
+.scopebar .count { font-variant-numeric: tabular-nums; }
+.scopebar .btn { height: 20px; padding: 0 8px; border-radius: 4px; font-size: 12px; }
+.scopebar .close { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--orca-muted-foreground); font-size: 13px; line-height: 1; cursor: pointer; }
+.scopebar .close:hover { background: var(--orca-background); color: var(--orca-foreground); }
+.scopebar .close:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .attention {
   display: flex;
   align-items: center;

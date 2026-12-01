@@ -126,7 +126,7 @@ test('path helpers', () => {
 // ---------------------------------------------------------------- hosts
 
 function host(id: string, name: string, kind: HostInfo['kind'], online = true): HostInfo {
-  const detail = kind === 'local' ? 'local' : kind === 'ssh' ? 'ssh' : `server · ${name}`
+  const detail = kind === 'local' ? 'local' : kind === 'ssh' ? 'ssh' : 'server'
   return { id, name, kind, online, detail, lastSeenAt: null }
 }
 

@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once: the panel and src/worker.ts both read it.
 import type { ProjectTree, TreeNode } from './types'
-import type { AgentChoice, Changes, CreateOutcome, DeleteChoice, DeleteOutcome, Target } from './worktrees'
+import type { AgentChoice, Changes, CreateOutcome, DeleteChoice, DeleteOutcome, MarkReadOutcome, Target } from './worktrees'
 
 export {}
 
@@ -39,6 +39,8 @@ declare module 'orca' {
       input: { hostId: string | null; target: Target; choice: DeleteChoice; children: Target[]; descendants: Target[] }
       output: DeleteOutcome
     }
+    /** `orca worktree set --read` for each worktree of one host (Host scope's Mark all seen). Answers with the CLI's message for each that failed. */
+    'worktree.markRead': { input: { hostId: string | null; targets: Target[] }; output: MarkReadOutcome }
     /** Shows or hides Orca's own left sidebar. */
     'sidebar.toggle': { output: { ran: boolean } }
   }

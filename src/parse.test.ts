@@ -309,7 +309,7 @@ test('a host list gives local, ssh and paired-server hosts, with the detail the 
     { id: 'local', name: 'PhuongNT MBP', kind: 'local', online: true, detail: 'local', lastSeenAt: null },
     { id: 'ssh-1', name: 'github-personal', kind: 'ssh', online: false, detail: 'ssh', lastSeenAt: null },
     { id: 'ssh-2', name: 'build-01', kind: 'ssh', online: true, detail: 'ssh', lastSeenAt: null },
-    { id: 'env-1', name: '172.16.1.30', kind: 'environment', online: true, detail: 'server · 172.16.1.30', lastSeenAt: null }
+    { id: 'env-1', name: '172.16.1.30', kind: 'environment', online: true, detail: 'server', lastSeenAt: null }
   ])
 })
 

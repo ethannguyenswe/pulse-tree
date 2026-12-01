@@ -27,5 +27,5 @@ _Avoid_: blocked, waiting, attention
 
 **Status filter**: The user's choice of which Agent statuses the tree shows. The only way the tree hides Worktrees by status; nothing collapses or expands on its own because of status.
 
-**Host scope**: A temporary view of one Host's Worktrees with chosen Agent statuses, entered from that Host's status counts. It replaces the Status filter while open and is never stored.
+**Host scope**: A temporary view of one Host's Worktrees with chosen Agent statuses, entered from that Host's status counts. It replaces the Status filter while open and is never stored. Its Worktrees are listed flat, most recent status change first, and a Worktree listed once stays listed (muted if its status stopped matching) until the scope is left.
 _Avoid_: host filter, focus mode

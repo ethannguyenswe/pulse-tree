@@ -76,6 +76,34 @@ export function childTargets(node: TreeNode): Target[] {
   })
 }
 
+// ---------------------------------------------------------------- mark read
+
+/** `orca worktree set --read`: what Orca's Mark Read does to one worktree. */
+export function markReadArgs(target: Pick<Target, 'workspaceId' | 'identityKey'>, environment: string | null): string[] {
+  return ['worktree', 'set', '--worktree', selectorOf(target), '--read', ...reach(environment)]
+}
+
+/** The answer to a Mark all seen: how many worktrees were asked, and the CLI's own message for each that failed. */
+export interface MarkReadOutcome {
+  readonly total: number
+  readonly failed: readonly { readonly name: string; readonly message: string }[]
+}
+
+/** Runs `task` over `items` with at most `limit` running at once; the results keep the order of `items`. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const lane = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next
+      next += 1
+      results[index] = await task(items[index])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, lane))
+  return results
+}
+
 // ---------------------------------------------------------------- delete
 
 /** What the dialog asks for, when the worktree has children: delete them all, or detach and keep them. */

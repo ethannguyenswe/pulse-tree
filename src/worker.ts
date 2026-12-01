@@ -2,7 +2,7 @@
 // pressed. Orca transpiles this file when it loads; there is no build step.
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
-import { changesIn, createChild, deleteWorktree, installedAgents } from './actions'
+import { changesIn, createChild, deleteWorktree, installedAgents, markRead } from './actions'
 import { watchAcks } from './acks'
 import type { Target } from './worktrees'
 import { loadEnvironment, loadTree, openRemote } from './source'
@@ -12,6 +12,9 @@ function isTarget(value: unknown): value is Target {
   const { workspaceId, identityKey, name, path } = value as Record<string, unknown>
   return typeof workspaceId === 'string' && workspaceId.length > 0 && (identityKey === null || typeof identityKey === 'string') && typeof name === 'string' && typeof path === 'string'
 }
+
+/** More than this at once is not a triage list; refuse it rather than start thousands of processes. */
+const MAX_MARK_READ = 1000
 
 const isHost = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
@@ -81,6 +84,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     orca.log(`deleting ${target.name} (${choice.mode}${choice.force ? ', forced' : ''})`)
     return deleteWorktree(hostId, target, choice, { children, descendants })
+  })
+
+  orca.panels.handle('worktree.markRead', async ({ hostId, targets }) => {
+    if (!isHost(hostId) || !Array.isArray(targets) || targets.length > MAX_MARK_READ || !targets.every(isTarget)) {
+      throw new Error('hostId and up to 1000 targets are required')
+    }
+    orca.log(`marking ${targets.length} worktrees seen`)
+    return markRead(hostId, targets)
   })
 
   orca.panels.handle('sidebar.toggle', async () => {

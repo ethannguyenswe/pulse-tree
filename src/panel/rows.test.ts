@@ -7,6 +7,7 @@ import {
   containerKeys,
   focusedWorkspaceId,
   formatAge,
+  growListed,
   migrateCollapsed,
   jumpPosition,
   navigate,
@@ -17,11 +18,17 @@ import {
   pathTo,
   planJump,
   pressStatus,
+  reduceScope,
+  scopeCount,
+  scopeKeys,
   rollup,
   selectedStatuses,
   statusCounts,
+  stepListed,
   toggleStatus,
-  visibleRows
+  visibleRows,
+  type HostScope,
+  type HostScopeView
 } from './rows'
 
 function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> = {}): TreeNode {
@@ -365,4 +372,157 @@ test('the focused workspace is never a paired server’s worktree, so the same n
 test('stored collapse state migrates to the local host, keeping its values', () => {
   assert.deepEqual(migrateCollapsed(['dir:/a', 'repo:r', 'host:ssh-1/repo:r', 'dir:/a']), ['host:local/dir:/a', 'host:local/repo:r', 'host:ssh-1/repo:r'])
   assert.deepEqual(migrateCollapsed(migrateCollapsed(['dir:/a'])), ['host:local/dir:/a'])
+})
+
+// ---------------------------------------------------------------- host scope
+
+// build (an SSH host)
+//   dir/
+//     repo p1 (a project with two worktrees)
+//       a1  done     since 50
+//       a2  needs    since 90
+//     solo (a project that is its own single worktree)   idle since 10
+//   b1 (a loose worktree, no project)    done since 70
+// mac (local)
+//   m1  done since 99
+function scoped(key: string, status: WorktreeStatus, since: number | null, hostId: string, fields: Partial<TreeNode> = {}): TreeNode {
+  return node(key, [], { kind: 'worktree', hostId, status, statusSince: since, ...fields })
+}
+const buildHost = hostNode('build', [
+  node('host:build/dir', [
+    node('host:build/p1', [scoped('host:build/a1', 'done', 50, 'build'), scoped('host:build/a2', 'needs', 90, 'build')], { kind: 'repo', label: 'api' }),
+    scoped('host:build/solo', 'idle', 10, 'build', { kind: 'repo', label: 'solo' })
+  ]),
+  scoped('host:build/b1', 'done', 70, 'build')
+])
+const macHost = hostNode('mac', [scoped('host:mac/m1', 'done', 99, 'mac')], { hostKind: 'local' })
+const scopeTree = [macHost, buildHost]
+const scopeOf = (hostId: string, ...statuses: WorktreeStatus[]): HostScope => ({ hostId, statuses: new Set(statuses) })
+const view = (scope: HostScope, ...listed: string[]): HostScopeView => ({ ...scope, listed: new Set(listed) })
+const statusesOf = (scope: HostScope | null): string => (scope ? `${scope.hostId}:${[...scope.statuses].join(',')}` : 'none')
+
+test('a click on a host’s status chip opens its scope; the same chip again leaves', () => {
+  const opened = reduceScope(null, { type: 'chip', hostId: 'build', status: 'done', alt: false })
+  assert.equal(statusesOf(opened), 'build:done')
+  assert.equal(statusesOf(reduceScope(opened, { type: 'chip', hostId: 'build', status: 'done', alt: false })), 'none')
+})
+
+test('another status chip of the same host narrows the scope to it, and another host’s chip switches scope', () => {
+  const opened = scopeOf('build', 'done')
+  assert.equal(statusesOf(reduceScope(opened, { type: 'chip', hostId: 'build', status: 'needs', alt: false })), 'build:needs')
+  assert.equal(statusesOf(reduceScope(opened, { type: 'chip', hostId: 'mac', status: 'done', alt: false })), 'mac:done')
+  assert.equal(statusesOf(reduceScope(opened, { type: 'chip', hostId: 'mac', status: 'idle', alt: true })), 'mac:idle', 'Alt on another host starts that host’s scope')
+})
+
+test('Alt/Option+click adds and removes statuses in the scope, leaving when none is left', () => {
+  let scope: HostScope | null = scopeOf('build', 'done')
+  scope = reduceScope(scope, { type: 'chip', hostId: 'build', status: 'needs', alt: true })
+  assert.equal(statusesOf(scope), 'build:needs,done', 'kept in the fixed status order')
+  scope = reduceScope(scope, { type: 'chip', hostId: 'build', status: 'needs', alt: true })
+  assert.equal(statusesOf(scope), 'build:done')
+  assert.equal(statusesOf(reduceScope(scope, { type: 'chip', hostId: 'build', status: 'done', alt: true })), 'none')
+  assert.equal(statusesOf(reduceScope(null, { type: 'chip', hostId: 'build', status: 'idle', alt: true })), 'build:idle')
+})
+
+test('a global chip, Escape and the close button leave the scope', () => {
+  const opened = scopeOf('build', 'done')
+  assert.equal(reduceScope(opened, { type: 'global' }), null)
+  assert.equal(reduceScope(opened, { type: 'leave' }), null)
+  assert.equal(reduceScope(null, { type: 'leave' }), null)
+})
+
+test('the scope replaces the global status filter rather than joining it', () => {
+  // The global filter shows only `working`, which build has none of; the scope still lists its `done` worktrees.
+  const rows = visibleRows(scopeTree, new Set(), '', only('working'), view(scopeOf('build', 'done')))
+  assert.deepEqual(keys(rows), ['host:mac', 'host:build', 'host:build/b1', 'host:build/a1'])
+})
+
+test('other hosts stay as collapsed summary rows, whatever the stored collapse state', () => {
+  const rows = visibleRows(scopeTree, new Set(['host:build']), '', null, view(scopeOf('build', 'done')))
+  const mac = rows.find((row) => row.node.key === 'host:mac')
+  assert.equal(mac?.expanded, false)
+  assert.equal(mac?.expandable, true)
+  assert.equal(rows.find((row) => row.node.key === 'host:build')?.expanded, true, 'the scoped host shows open even if its stored state is collapsed')
+  assert.equal(keys(rows).includes('host:mac/m1'), false)
+  const stored = new Set(['host:build'])
+  visibleRows(scopeTree, stored, '', null, view(scopeOf('build', 'done')))
+  assert.deepEqual([...stored], ['host:build'], 'stored collapse state is untouched')
+})
+
+test('the scoped host’s worktrees are one flat list, most recent status change first', () => {
+  const rows = visibleRows(scopeTree, new Set(), '', null, view(scopeOf('build', 'needs', 'done', 'idle')))
+  assert.deepEqual(keys(rows), ['host:mac', 'host:build', 'host:build/a2', 'host:build/b1', 'host:build/a1', 'host:build/solo'])
+  assert.deepEqual(rows.slice(2).map((row) => [row.depth, row.ancestors.join('>'), row.expandable]), [[1, 'host:build', false], [1, 'host:build', false], [1, 'host:build', false], [1, 'host:build', false]])
+})
+
+test('a flat row shows the worktree’s name and, muted beside it, its project; a project that is its own worktree shows none', () => {
+  const rows = visibleRows(scopeTree, new Set(), '', null, view(scopeOf('build', 'needs', 'idle')))
+  const a2 = rows.find((row) => row.node.key === 'host:build/a2')?.node
+  const solo = rows.find((row) => row.node.key === 'host:build/solo')?.node
+  assert.equal(a2?.detail, 'api')
+  assert.equal(solo?.detail, null)
+  assert.equal(a2?.children.length, 0)
+})
+
+test('rows with no known status time come last, then by name', () => {
+  const tied = hostNode('h', [scoped('host:h/z', 'idle', null, 'h'), scoped('host:h/b', 'idle', 5, 'h'), scoped('host:h/a', 'idle', null, 'h'), scoped('host:h/c', 'idle', 5, 'h')])
+  assert.deepEqual(keys(visibleRows([tied], new Set(), '', null, view(scopeOf('h', 'idle')))).slice(1), ['host:h/b', 'host:h/c', 'host:h/a', 'host:h/z'])
+})
+
+test('the text filter still applies in a scope: a worktree’s name, branch or project, or the host’s name', () => {
+  const scope = view(scopeOf('build', 'needs', 'done', 'idle'))
+  assert.deepEqual(keys(visibleRows(scopeTree, new Set(), 'a1', null, scope)).slice(2), ['host:build/a1'])
+  assert.deepEqual(keys(visibleRows(scopeTree, new Set(), 'api', null, scope)).slice(2), ['host:build/a2', 'host:build/a1'])
+  assert.deepEqual(keys(visibleRows(scopeTree, new Set(), 'nothing', null, scope)), ['host:mac', 'host:build', 'host:build/empty'])
+  assert.equal(keys(visibleRows(scopeTree, new Set(), 'build', null, scope)).length, 6, 'the host’s own name keeps all its worktrees')
+})
+
+test('a row listed earlier stays when its status stops matching, muted; one that never matched does not appear', () => {
+  const scope = view(scopeOf('build', 'done'), 'host:build/a1', 'host:build/b1')
+  // a1 turned idle (viewed), a2 is needs and was never listed, solo is idle and was never listed.
+  const after = [macHost, hostNode('build', [
+    node('host:build/p1', [scoped('host:build/a1', 'idle', 120, 'build'), scoped('host:build/a2', 'needs', 90, 'build')], { kind: 'repo', label: 'api' }),
+    scoped('host:build/b1', 'done', 70, 'build'),
+    scoped('host:build/solo', 'idle', 10, 'build')
+  ])]
+  const rows = visibleRows(after, new Set(), '', null, scope)
+  assert.deepEqual(keys(rows).slice(2), ['host:build/a1', 'host:build/b1'])
+  assert.deepEqual(rows.slice(2).map((row) => row.muted), [true, false])
+  assert.equal(rows[2].node.status, 'idle', 'it shows its new status')
+})
+
+test('growListed adds what matches now, keeps what was listed, and drops what no longer exists', () => {
+  const scope = scopeOf('build', 'done')
+  const first = growListed(scopeTree, scope, new Set())
+  assert.deepEqual([...first].sort(), ['host:build/a1', 'host:build/b1'])
+  assert.equal(growListed(scopeTree, scope, first), first, 'the same set comes back when nothing changed')
+  const later = [macHost, hostNode('build', [scoped('host:build/a1', 'idle', 120, 'build'), scoped('host:build/c1', 'done', 130, 'build')])]
+  assert.deepEqual([...growListed(later, scope, first)].sort(), ['host:build/a1', 'host:build/c1'], 'a1 stays (now idle), c1 joins, b1 is gone')
+  assert.deepEqual([...scopeKeys(later, scope)], ['host:build/c1'])
+})
+
+test('chip counts and host counts do not depend on the scope', () => {
+  const before = chipCounts(scopeTree)
+  visibleRows(scopeTree, new Set(), '', null, view(scopeOf('build', 'done')))
+  assert.deepEqual(chipCounts(scopeTree), before)
+  assert.deepEqual(before, { needs: 1, working: 0, done: 3, idle: 1 })
+  assert.deepEqual(statusCounts(buildHost.children), { needs: 1, working: 0, done: 2, idle: 1 })
+  // The scope bar counts what matches the scope on that host.
+  assert.equal(scopeCount(scopeTree, scopeOf('build', 'done')), 2)
+  assert.equal(scopeCount(scopeTree, scopeOf('build', 'done', 'needs')), 3)
+  assert.equal(scopeCount(scopeTree, scopeOf('gone', 'done')), 0)
+})
+
+test('a scope on a host that is not in the tree changes nothing', () => {
+  assert.deepEqual(keys(visibleRows(scopeTree, new Set(), '', null, view(scopeOf('gone', 'done')))), keys(visibleRows(scopeTree, new Set())))
+})
+
+test('n and p step through the listed rows, wrapping round', () => {
+  const list = ['a', 'b', 'c']
+  assert.equal(stepListed(list, 'a', 1), 'b')
+  assert.equal(stepListed(list, 'c', 1), 'a')
+  assert.equal(stepListed(list, 'a', -1), 'c')
+  assert.equal(stepListed(list, null, 1), 'a')
+  assert.equal(stepListed(list, 'host:x', -1), 'c')
+  assert.equal(stepListed([], 'a', 1), null)
 })

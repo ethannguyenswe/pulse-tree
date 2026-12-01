@@ -12,6 +12,8 @@ import {
   descendantTargets,
   detachArgs,
   forceReason,
+  mapLimit,
+  markReadArgs,
   menuItems,
   nameProblem,
   parseAgents,
@@ -253,4 +255,26 @@ test('the agents Orca offers, with its default marked', () => {
     { id: 'cursor', name: 'Cursor', isDefault: true }
   ])
   assert.deepEqual(parseAgents(null), [])
+})
+
+test('mark read is `worktree set --read` on the worktree’s selector, with the server for a paired one', () => {
+  const target = { workspaceId: 'repo::/p', identityKey: 'wt2:abc', name: 'p', path: '/p' }
+  assert.deepEqual(markReadArgs(target, null), ['worktree', 'set', '--worktree', 'identity:wt2:abc', '--read'])
+  assert.deepEqual(markReadArgs({ ...target, identityKey: null }, 'env-1'), ['worktree', 'set', '--worktree', 'id:repo::/p', '--read', '--environment', 'env-1'])
+})
+
+test('mapLimit never runs more than the limit at once, and keeps the order of its items', async () => {
+  let running = 0
+  let peak = 0
+  const items = Array.from({ length: 10 }, (_, index) => index)
+  const results = await mapLimit(items, 3, async (item) => {
+    running += 1
+    peak = Math.max(peak, running)
+    await new Promise((resolve) => setTimeout(resolve, 5 - (item % 3)))
+    running -= 1
+    return item * 2
+  })
+  assert.deepEqual(results, items.map((item) => item * 2))
+  assert.equal(peak, 3)
+  assert.deepEqual(await mapLimit([], 4, async (item: number) => item), [])
 })

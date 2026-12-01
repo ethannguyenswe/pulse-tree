@@ -5,7 +5,7 @@
 import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
 import { chipLabel, statusName, type Strings } from './i18n'
 import { icon, kindIcon, statusGlyph } from './icons'
-import { formatAge, rollup, statusCounts, type Row } from './rows'
+import { formatAge, rollup, statusCounts, type HostScope, type Row } from './rows'
 import { BASE_PADDING, INDENT, guideOffset } from './style'
 
 export interface RowMarks {
@@ -17,6 +17,8 @@ export interface RowMarks {
   readonly now: number
   /** Host id → the name its row shows, for the host named in a worktree row's aria-label. */
   readonly hostNames: ReadonlyMap<string, string>
+  /** The open host scope: that host's chips show as pressed for its statuses. */
+  readonly scope: HostScope | null
   /** Scroll the selected row into view (the selection moved), rather than leave the scroll where it is. */
   readonly reveal: boolean
 }
@@ -101,11 +103,36 @@ function hostIcon(node: TreeNode): HTMLElement {
   return wrap
 }
 
-/** The summary of a host: one chip per status that has worktrees; zero counts are hidden. */
-function summaryChips(node: TreeNode, t: Strings): HTMLElement | null {
+/**
+ * A status chip on an online host's row: a toggle button that opens (or closes) that host's scope. `data-host` and
+ * `data-status` tell the panel's click handler which one was pressed.
+ */
+function hostChipButton(node: TreeNode, status: WorktreeStatus, count: number, pressed: boolean, t: Strings): HTMLButtonElement {
+  const button = element('button', `chip chip-btn host-chip ${status}`)
+  button.type = 'button'
+  buildChip(button, status, count, t)
+  button.dataset.host = node.hostId ?? ''
+  button.dataset.status = status
+  button.setAttribute('aria-pressed', String(pressed))
+  const label = chipLabel(t, status, count)
+  button.title = `${label}. ${t.scopeEnter(node.label)}`
+  button.setAttribute('aria-label', `${node.label}, ${label}`)
+  return button
+}
+
+/**
+ * The summary of a host: one chip per status that has worktrees; zero counts are hidden. On an online host the chips
+ * are buttons (they open its scope); on an offline one they are plain marks, since its status is only last-known.
+ */
+function summaryChips(node: TreeNode, marks: RowMarks, t: Strings): HTMLElement | null {
   const counts = statusCounts(node.children)
   const chips = element('span', 'chips')
-  for (const status of STATUSES) if (counts[status] > 0) chips.appendChild(chip(status, counts[status], t))
+  const pressable = node.online !== false && node.hostId !== null
+  for (const status of STATUSES) {
+    if (counts[status] === 0) continue
+    const pressed = marks.scope?.hostId === node.hostId && marks.scope.statuses.has(status)
+    chips.appendChild(pressable ? hostChipButton(node, status, counts[status], pressed, t) : chip(status, counts[status], t))
+  }
   return chips.childElementCount > 0 ? chips : null
 }
 
@@ -124,8 +151,9 @@ function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
     `kind-${node.kind}`,
     current ? 'current' : '',
     node.key === marks.selectedKey ? 'selected' : '',
-    status === 'needs' && !row.offline ? 'needs' : '',
-    row.offline ? 'offline' : ''
+    status === 'needs' && !row.offline && !row.muted ? 'needs' : '',
+    row.offline ? 'offline' : '',
+    row.muted ? 'muted' : ''
   ]
   const el = element('div', classes.filter(Boolean).join(' '))
   el.dataset.key = node.key
@@ -158,7 +186,7 @@ function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
     const detail = element('span', 'detail')
     detail.textContent = node.online === false ? offlineText(node, marks.now, t) : node.detail
     el.appendChild(detail)
-    const chips = marks.hasStatus ? summaryChips(node, t) : null
+    const chips = marks.hasStatus ? summaryChips(node, marks, t) : null
     if (chips) el.appendChild(chips)
     return el
   }
@@ -196,7 +224,8 @@ function signature(row: Row, marks: RowMarks): string {
     node.hostKind,
     node.online,
     row.offline,
-    node.kind === 'host' && marks.hasStatus ? statusCounts(node.children) : null,
+    row.muted,
+    node.kind === 'host' && marks.hasStatus ? [statusCounts(node.children), marks.scope?.hostId === node.hostId ? [...marks.scope.statuses] : null] : null,
     node.kind === 'worktree' || node.workspaceId !== null ? (node.hostId !== null ? marks.hostNames.get(node.hostId) : null) : null,
     node.unread,
     node.workspaceId === marks.currentWorkspaceId && node.workspaceId !== null,

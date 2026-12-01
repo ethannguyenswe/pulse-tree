@@ -378,3 +378,17 @@ Overrides §6.5's popover, Filter button and "Showing … Clear" bar.
 - Paired-server host detail shows just `server` when the host name is already its address.
 - README screenshot uses sample data (no real machine names, addresses or internal hosts) with one
   host expanded; history is not rewritten.
+
+Outcome (2026-12-01): implemented in `src/panel/rows.ts` (state changes `reduceScope`, `visibleRows` with a scope, `scopeKeys`,
+`growListed`, `stepListed`), `main.ts`, `view.ts`, `src/worktrees.ts` (`markReadArgs`, `mapLimit`) and `src/actions.ts` (`markRead`,
+4 at a time). Where the text above left a choice:
+
+- A plain click on a pressed chip of the open scope leaves it; on another chip of the same host it narrows the scope to that status.
+- A global chip click leaves the scope and then acts as it always does (toggle, or Alt+click "only"); the stored filter is only
+  changed by that click.
+- Clicking any host row while scoped leaves the scope (it does not toggle the host's collapse state). Offline hosts' counts are
+  plain marks, not buttons, since their status is last-known; a scope whose host goes offline stays, with Mark all seen off.
+- The scope bar counts the worktrees that match the scope now; kept rows (status changed since the scope opened) are not counted.
+  Changing the scope's statuses with Alt+click starts the kept set afresh from what matches; plain data updates only add to it.
+- The first Escape in the text box clears the text; with none left it leaves the scope. A menu or dialog that is open takes Escape first.
+- A paired server's detail is `server`: `orca host list` names it by its address and has no other, so the row already shows it.
