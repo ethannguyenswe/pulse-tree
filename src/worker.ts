@@ -2,8 +2,18 @@
 // pressed. Orca transpiles this file when it loads; there is no build step.
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
+import { changesIn, createChild, deleteWorktree, installedAgents } from './actions'
 import { watchAcks } from './acks'
+import type { Target } from './worktrees'
 import { loadEnvironment, loadTree, openRemote } from './source'
+
+function isTarget(value: unknown): value is Target {
+  if (typeof value !== 'object' || value === null) return false
+  const { workspaceId, identityKey, name, path } = value as Record<string, unknown>
+  return typeof workspaceId === 'string' && workspaceId.length > 0 && (identityKey === null || typeof identityKey === 'string') && typeof name === 'string' && typeof path === 'string'
+}
+
+const isHost = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
 let stopWatching: (() => void) | null = null
 
@@ -44,6 +54,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     await orca.host.call('workspace.open', { workspaceId })
     return { opened: true, remote: false }
+  })
+
+  orca.panels.handle('agents.list', async ({ hostId, parent }) => {
+    if (!isHost(hostId) || !isTarget({ ...parent, name: '', path: '' })) throw new Error('hostId and parent are required')
+    return { agents: await installedAgents(hostId, parent) }
+  })
+
+  orca.panels.handle('worktree.changes', ({ hostId, path }) => {
+    if (!isHost(hostId) || typeof path !== 'string' || path.length === 0) throw new Error('hostId and path are required')
+    return changesIn(hostId, path)
+  })
+
+  orca.panels.handle('worktree.createChild', async ({ hostId, repoId, parent, name, agent, prompt }) => {
+    if (!isHost(hostId) || typeof repoId !== 'string' || repoId.length === 0 || !isTarget(parent) || typeof name !== 'string' || (agent !== null && typeof agent !== 'string') || typeof prompt !== 'string') {
+      throw new Error('hostId, repoId, parent, name, agent and prompt are required')
+    }
+    orca.log(`creating ${name} under ${parent.name}`)
+    return createChild(hostId, { repoId, parent, name, agent, prompt })
+  })
+
+  orca.panels.handle('worktree.delete', async ({ hostId, target, choice, children, descendants }) => {
+    const choiceOk = typeof choice === 'object' && choice !== null && ['only', 'all', 'detach'].includes(choice.mode) && typeof choice.force === 'boolean'
+    if (!isHost(hostId) || !isTarget(target) || !choiceOk || !Array.isArray(children) || !children.every(isTarget) || !Array.isArray(descendants) || !descendants.every(isTarget)) {
+      throw new Error('hostId, target, choice, children and descendants are required')
+    }
+    orca.log(`deleting ${target.name} (${choice.mode}${choice.force ? ', forced' : ''})`)
+    return deleteWorktree(hostId, target, choice, { children, descendants })
   })
 
   orca.panels.handle('sidebar.toggle', async () => {

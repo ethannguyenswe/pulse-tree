@@ -14,25 +14,6 @@ export interface Row {
   readonly offline: boolean
 }
 
-/** A row's background colour: its own, else the nearest coloured row above it, so a folder tints its group. */
-export function tintOf(row: Row, colors: Readonly<Record<string, string>>): string | null {
-  const keys = [row.node.key, ...[...row.ancestors].reverse()]
-  return keys.map((key) => colors[key]).find((color) => color !== undefined) ?? null
-}
-
-/** Stored colours, with anything that is not a #rrggbb value dropped. */
-export function parseColors(stored: unknown): Record<string, string> {
-  if (typeof stored !== 'object' || stored === null) return {}
-  const valid = (entry: [string, unknown]): entry is [string, string] =>
-    typeof entry[1] === 'string' && /^#[0-9a-f]{6}$/i.test(entry[1])
-  return Object.fromEntries(Object.entries(stored).filter(valid))
-}
-
-/** Stored colours keyed the way hosts expect (see `migrateKey`); where two old keys map to one, the later wins. */
-export function migrateColors(colors: Readonly<Record<string, string>>): Record<string, string> {
-  return Object.fromEntries(Object.entries(colors).map(([key, color]) => [migrateKey(key), color]))
-}
-
 /** Stored collapse keys in host-prefixed form, without duplicates. */
 export function migrateCollapsed(keys: readonly string[]): string[] {
   return [...new Set(keys.map(migrateKey))]
@@ -105,6 +86,9 @@ function emptyNode(host: TreeNode): TreeNode {
     identityKey: null,
     status: null,
     statusSince: null,
+    repoId: null,
+    primary: false,
+    folder: false,
     children: []
   }
 }

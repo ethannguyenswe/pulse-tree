@@ -58,11 +58,21 @@ function worktreeDetail(worktree: WorktreeInfo): string | null {
 /** The host-only fields, empty on every node that is not a host. */
 const NOT_A_HOST = { hostKind: null, online: null, lastSeenAt: null } as const
 
-function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[]): TreeNode {
+/** The worktree-only fields, empty on every node that is not an openable row. */
+const NOT_A_WORKTREE = { repoId: null, primary: false, folder: false } as const
+
+/** What the context menu needs to know about a worktree: its project, whether it is primary, whether it is a plain folder. */
+function worktreeFields(worktree: WorktreeInfo, repo: RepoInfo): Pick<TreeNode, 'repoId' | 'primary' | 'folder'> {
+  const folder = repo.kind === 'folder'
+  // A folder project's only entry is its root, which `orca worktree rm` refuses to remove.
+  return { repoId: worktree.repoId, primary: worktree.isMain || (folder && worktree.path === repo.path), folder }
+}
+
+function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[], repo: RepoInfo): TreeNode {
   const children = all
     .filter((candidate) => candidate.parentId === worktree.id)
     .sort(worktreeOrder)
-    .map((child) => worktreeNode(child, all))
+    .map((child) => worktreeNode(child, all, repo))
   return {
     key: `wt:${worktree.id}`,
     kind: 'worktree',
@@ -78,6 +88,7 @@ function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[]): Tre
     identityKey: worktree.identityKey,
     status: worktree.status,
     statusSince: worktree.statusSince,
+    ...worktreeFields(worktree, repo),
     children
   }
 }
@@ -116,10 +127,11 @@ export function repoNode(repo: RepoInfo, worktrees: readonly WorktreeInfo[], hom
       identityKey: only.identityKey,
       status: only.status,
       statusSince: only.statusSince,
+      ...worktreeFields(only, repo),
       children: []
     }
   }
-  const children = roots.map((worktree) => worktreeNode(worktree, own))
+  const children = roots.map((worktree) => worktreeNode(worktree, own, repo))
   const container = {
     detail: null,
     workspaceId: null,
@@ -129,7 +141,8 @@ export function repoNode(repo: RepoInfo, worktrees: readonly WorktreeInfo[], hom
     ...NOT_A_HOST,
     identityKey: null,
     status: null,
-    statusSince: null
+    statusSince: null,
+    ...NOT_A_WORKTREE
   }
   return { ...base, ...container, unread: hasUnread(children), children }
 }
@@ -207,6 +220,7 @@ function folderNodes(trie: FolderTrie, context: LabelContext, topLevel: boolean)
       identityKey: null,
       status: null,
       statusSince: null,
+      ...NOT_A_WORKTREE,
       children
     } satisfies TreeNode
   })
@@ -297,6 +311,7 @@ export function hostNode(content: HostContent, home: string | null): TreeNode {
     identityKey: null,
     status: null,
     statusSince: null,
+    ...NOT_A_WORKTREE,
     children
   }
 }

@@ -204,6 +204,16 @@ export async function loadTree(orca: OrcaWorkerApi, now: number = Date.now()): P
   return { nodes, hosts, source: 'cli', hasStatus, loadedAt: now }
 }
 
+/**
+ * How to reach a host with the CLI: the working executable, and the `--environment` value for a paired server
+ * (none for this machine and its SSH targets). Throws when no CLI was found yet.
+ */
+export function routeTo(hostId: string | null): { readonly cli: string; readonly environment: string | null; readonly kind: HostInfo['kind'] | null } {
+  if (!workingCli) throw new Error('the orca CLI was not found')
+  const host = hostId === null ? undefined : knownHosts.find((candidate) => candidate.id === hostId)
+  return { cli: workingCli, environment: host?.kind === 'environment' ? host.id : null, kind: host?.kind ?? null }
+}
+
 /** Where Orca's own CLI keeps its runtime client, relative to `.app/Contents`; null outside a macOS app bundle. */
 function clientPaths(cli: string): { electron: string; client: string } | null {
   const marker = '.app/Contents/'

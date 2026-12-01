@@ -1,5 +1,6 @@
 // The panel <-> worker contract, declared once: the panel and src/worker.ts both read it.
 import type { ProjectTree, TreeNode } from './types'
+import type { AgentChoice, Changes, CreateOutcome, DeleteChoice, DeleteOutcome, Target } from './worktrees'
 
 export {}
 
@@ -23,6 +24,20 @@ declare module 'orca' {
     'tree.open': {
       input: { workspaceId: string; hostId?: string; identityKey?: string | null }
       output: { opened: boolean; remote: boolean }
+    }
+    /** The agents Orca can start where a worktree runs, for the New Child Worktree dialog. */
+    'agents.list': { input: { hostId: string | null; parent: Pick<Target, 'workspaceId' | 'identityKey'> }; output: { agents: AgentChoice[] } }
+    /** The uncommitted changes in a worktree on this machine, for the Delete dialog; "unavailable" for any other host. */
+    'worktree.changes': { input: { hostId: string | null; path: string }; output: Changes }
+    /** `orca worktree create --parent-worktree …`: a child of the given worktree, with an agent if one is chosen. */
+    'worktree.createChild': {
+      input: { hostId: string | null; repoId: string; parent: Target; name: string; agent: string | null; prompt: string }
+      output: CreateOutcome
+    }
+    /** `orca worktree rm` (after `set --no-parent` on each child, when they are kept). Answers with the CLI's message on failure. */
+    'worktree.delete': {
+      input: { hostId: string | null; target: Target; choice: DeleteChoice; children: Target[]; descendants: Target[] }
+      output: DeleteOutcome
     }
     /** Shows or hides Orca's own left sidebar. */
     'sidebar.toggle': { output: { ran: boolean } }

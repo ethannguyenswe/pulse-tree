@@ -206,3 +206,49 @@ dashboard showed 21 done worktrees.
   rule computed independently from fresh `ps` dumps and the map: 21 done worktrees (1 + 19 + 1) on both sides, 0
   mismatches; after four panes were viewed, 17 and 17, 0 mismatches. Orca's sidebar badge for the Agent Dashboard
   counts agents, not worktrees, and was not used as the reference.
+
+## Worktree menu: create and delete from the CLI (Orca 1.4.284, checked live 2026-12-01)
+
+What `orca worktree create`, `rm`, `set` and `agent installed` do, for the New Child Worktree and Delete dialogs.
+
+- **Dirtiness is not in the CLI.** `worktree list/show/ps` carry no changed-files count. Orca's dialog counts them in its renderer
+  (`git status`); a plugin can only run `git -C <path> status --porcelain` itself, which works only where the path is on this
+  disk (this machine). SSH and paired-server worktrees show "Changes could not be checked", as Orca does when it cannot check;
+  Git's own refusal covers them (below).
+- **`worktree rm --worktree <selector> [--force] [--delete-branch]`.** `--force` only waives Git's refusal ("does not force
+  branch deletion"); `--delete-branch` attempts a *safe* delete: a branch Orca cannot prove merged is kept. Orca's dialog says
+  "Deletes the worktree, local changes, and its branch if merged", which is `--delete-branch` on every delete. Without
+  `--force`, a worktree with changes fails with exit 1 and `error.message` `Failed to delete worktree at <path>. ?? scratch.txt`
+  (the `git status` line); with `--delete-branch` a branch with no extra commits was deleted, so it counts as merged.
+  Selectors that work for `rm`: `identity:<key>` and `id:<repoId>::<path>`; with `--environment <id>` they are looked up on that
+  server (`selector_not_found` for an unknown one, no side effect).
+- **Which refusals "Force delete" can overrule** is decided by Orca's renderer from the error text (`removal` module): changes
+  (`Worktree has uncommitted or untracked changes`, `contains modified or untracked files`, a `git status` line), running
+  agent sessions (`Refusing to remove worktree with running agent sessions:`), PTYs that did not stop, submodules, an orphan
+  directory, a missing registration. A locked worktree (`Worktree is locked by Git.`) cannot be forced. Pulse Tree ports that
+  table to `forceReason` in `src/worktrees.ts`.
+- **Children.** Orca's Delete dialog offers "Detach and keep child workspaces": each direct child becomes top-level
+  (`orca worktree set --worktree <child> --no-parent`), then the parent is removed. Without it ("Delete all", the nested
+  dialog) the descendants are removed deepest first, all forced ("including uncommitted changes").
+- **`worktree create --repo id:<repoId> --name <n> --parent-worktree <selector> [--agent <id> [--prompt <text>]]`.** Without
+  `--repo` the CLI infers the project from its own working directory, which a worker does not have, so the panel passes the
+  parent's `repoId`. `--parent-worktree` is looked up in the new worktree's environment, so a paired server needs only
+  `--environment <id>`, no `--parent-environment`. The answer is `result.worktree` (`id`, `identity.key`, `parentWorktreeId`);
+  `--agent` also starts the agent in the new worktree's first terminal (its title became the prompt's gist). Orca turns the name
+  into a folder and branch name (anything but letters, numbers and `._-` becomes `-`) and only refuses a name with nothing left
+  (`Invalid worktree name`).
+- **`agent installed [--worktree <selector>] [--environment <id>]`** lists the agents that host can start (`id`, `name`,
+  `default`); the list differs per host (this machine: claude, claude-agent-teams, cursor, hermes; 172.16.1.30: claude,
+  claude-agent-teams, cursor).
+- **Errors.** With `--json` a failure is `{ok:false, error:{code, message, data:{nextSteps}}}` on stdout, exit 1; the message is
+  often only the code (`selector_not_found`, `repo_not_found`), and `nextSteps[0]` says more. Without `--json` the code and
+  "Next step:" lines go to stderr.
+- **Plugin plumbing.** A panel `plugin.request` waits 30 s by default and 120 s at most (`timeoutMs`), so no single command may
+  outlast that. A worker handler that throws reaches the panel wrapped (`… answered worktree.createChild with action_failed:
+  <message>`), so create and delete answer with `{ok:false, message}` instead.
+- **Opening the new worktree** uses the existing `tree.open`: `workspace.open` on this machine (checked: `workspace.readContext`
+  named the new worktree right after), the `terminal.reveal` route for a paired server.
+- **Not tested live: create and delete on a paired server.** Both servers hold other people's large game repos; a worktree there
+  would mean a full checkout and setup hooks on their machine. Only read-only and no-side-effect calls were run against
+  172.16.1.30 (`agent installed`, `rm`/`create` with a nonexistent selector or repo, which answered `selector_not_found` /
+  `repo_not_found` through `--environment`).

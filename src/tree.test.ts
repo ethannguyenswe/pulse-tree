@@ -260,3 +260,55 @@ test('a fresh host node replaces the old one in place and keeps the host order',
   const added = withHostNode(next, buildHostTree([{ host: host('env-0', '10.0.0.1', 'environment'), ...data([]) }], HOME)[0])
   assert.deepEqual(added.map((node) => node.label), ['Mac', '10.0.0.1', '172.16.1.30'])
 })
+
+// ---------------------------------------------------------------- what the worktree menu reads
+
+function findNode(nodes: readonly TreeNode[], workspaceId: string): TreeNode | undefined {
+  for (const node of nodes) {
+    if (node.workspaceId === workspaceId) return node
+    const below = findNode(node.children, workspaceId)
+    if (below) return below
+  }
+  return undefined
+}
+
+test('a worktree row knows its project, whether it is the primary one, and whether it is a plain folder', () => {
+  const rows = [
+    worktree('p', '/r/p', { name: 'main' }),
+    worktree('p', '/r/p-feat', { name: 'feat', isMain: false, parentId: 'p::/r/p' }),
+    worktree('p', '/r/p-sub', { name: 'sub', isMain: false, parentId: 'p::/r/p-feat' })
+  ]
+  const [project] = buildTree([repo('p', '/r/p')], rows, HOME)
+  const main = findNode([project], 'p::/r/p')
+  const feat = findNode([project], 'p::/r/p-feat')
+  const sub = findNode([project], 'p::/r/p-sub')
+  assert.deepEqual([main?.repoId, main?.primary, main?.folder], ['p', true, false])
+  assert.deepEqual([feat?.repoId, feat?.primary, feat?.folder], ['p', false, false])
+  assert.deepEqual([sub?.primary, feat?.children.length], [false, 1])
+})
+
+test('a single-worktree project row carries the same fields; containers carry none', () => {
+  const nodes = buildTree([repo('p', '/r/p'), repo('q', '/r/q')], [worktree('p', '/r/p'), worktree('q', '/r/q'), worktree('q', '/r/q2', { isMain: false, name: 'x' })], HOME)
+  const single = nodes.find((node) => node.key === 'repo:p')
+  const several = nodes.find((node) => node.key === 'repo:q')
+  assert.deepEqual([single?.repoId, single?.primary, single?.folder], ['p', true, false])
+  assert.deepEqual([several?.repoId, several?.primary, several?.folder, several?.workspaceId], [null, false, false, null])
+})
+
+test('a folder project’s root is primary and a folder; a folder workspace below it is deletable but still a folder', () => {
+  const rows = [
+    worktree('f', '/r/f', { name: 'f', branch: null }),
+    worktree('f', '/r/f/sub', { name: 'sub', branch: null, isMain: false, parentId: 'f::/r/f' })
+  ]
+  const [project] = buildTree([repo('f', '/r/f', 'folder')], rows, HOME)
+  const root = findNode([project], 'f::/r/f')
+  const sub = findNode([project], 'f::/r/f/sub')
+  assert.deepEqual([root?.primary, root?.folder], [true, true])
+  assert.deepEqual([sub?.primary, sub?.folder], [false, true])
+})
+
+test('an archived worktree is not in the tree, so it has no row and no menu', () => {
+  const rows = [worktree('p', '/r/p'), worktree('p', '/r/p-old', { name: 'old', isMain: false, archived: true })]
+  const [project] = buildTree([repo('p', '/r/p')], rows, HOME)
+  assert.equal(findNode([project], 'p::/r/p-old'), undefined)
+})

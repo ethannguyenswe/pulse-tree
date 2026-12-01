@@ -12,11 +12,9 @@ import {
   focusedWorkspaceId,
   jumpPosition,
   migrateCollapsed,
-  migrateColors,
   navigate,
   needsHosts,
   needsKeys,
-  parseColors,
   parseStatusFilter,
   pathTo,
   planJump,
@@ -29,13 +27,18 @@ import {
   type NavKey,
   type Row
 } from './rows'
-import { openColorMenu } from './colorMenu'
+import { openMenu, type MenuEntry } from './contextMenu'
+import { openCreateDialog, openDeleteDialog } from './dialogs'
 import { CSS } from './style'
 import { refreshAges, renderMessage, renderRows } from './view'
+import { childTargets, descendantTargets, menuItems, targetOf } from '../worktrees'
 
 const COLLAPSED_KEY = 'collapsed'
-const COLORS_KEY = 'colors'
+/** Where an earlier version kept per-row background colours; deleted once on load. */
+const LEGACY_COLORS_KEY = 'colors'
 const STATUS_FILTER_KEY = 'statusFilter'
+/** Creating (with an agent and the project's setup) and deleting can take a while; a panel request may wait 120 s at most. */
+const SLOW_REQUEST_MS = 120_000
 const RELOAD_DELAY_MS = 400
 const AGE_TICK_MS = 30_000
 /** How often paired servers, which have no events, are asked again while the panel is visible. */
@@ -45,8 +48,6 @@ interface State {
   readonly tree: ProjectTree | null
   readonly error: string | null
   readonly collapsed: ReadonlySet<string>
-  /** Row key → the #rrggbb background colour the user chose for it. */
-  readonly colors: Readonly<Record<string, string>>
   readonly filter: string
   /** The statuses the tree shows (all four: no status filter). */
   readonly statuses: ReadonlySet<WorktreeStatus>
@@ -62,7 +63,6 @@ let state: State = {
   tree: null,
   error: null,
   collapsed: new Set(),
-  colors: {},
   filter: '',
   statuses: new Set(STATUSES),
   jumpKey: null,
@@ -333,7 +333,6 @@ function render(reveal = false): void {
     {
       selectedKey: state.selectedKey,
       currentWorkspaceId: state.currentWorkspaceId,
-      colors: state.colors,
       activeGuideKey: activeGuideKey(rows, state.selectedKey),
       hasStatus: state.tree.hasStatus,
       now: Date.now(),
@@ -385,25 +384,117 @@ function jump(): void {
   if (statusesChanged) orca.storage.set(STATUS_FILTER_KEY, selectedStatuses(plan.statuses)).catch(failed)
 }
 
-function setColor(key: string, color: string | null): void {
-  const colors = Object.fromEntries(Object.entries(state.colors).filter(([other]) => other !== key))
-  if (color) colors[key] = color
-  setState({ colors })
-  orca.storage.set(COLORS_KEY, colors).catch((error: unknown) => {
-    setState({ error: errorText(error) })
+/** The worktrees whose delete is running, so the menu shows "Deleting…" for them and refuses a second one. */
+const deleting = new Set<string>()
+
+/** The row's node as it is in the whole tree: a filter may hide children the row's own copy lacks. */
+function wholeNode(key: string): TreeNode | null {
+  const find = (nodes: readonly TreeNode[]): TreeNode | null => {
+    for (const node of nodes) {
+      if (node.key === key) return node
+      const below = find(node.children)
+      if (below) return below
+    }
+    return null
+  }
+  return find(state.tree?.nodes ?? [])
+}
+
+function fail(title: string, message: string): void {
+  notify(title, message)
+}
+
+/** The server a worktree's commands go to: its host id (the worker turns that into `--environment` for a paired server). */
+const hostOf = (node: TreeNode): string | null => node.hostId
+
+async function createChild(parent: TreeNode, value: { name: string; agent: string | null; prompt: string }): Promise<void> {
+  const target = targetOf(parent)
+  if (!target || parent.repoId === null) throw new Error('this worktree has no project to create under')
+  const created = await orca.plugin.request('worktree.createChild', {
+    hostId: hostOf(parent),
+    repoId: parent.repoId,
+    parent: target,
+    name: value.name,
+    agent: value.agent,
+    prompt: value.prompt
+  }, { timeoutMs: SLOW_REQUEST_MS })
+  if (!created.ok) throw new Error(created.message)
+  // The new row shows at once, then opens in this window.
+  if (parent.hostId !== null) await refreshHost(parent.hostId)
+  await reload()
+  const key = findKey(state.tree?.nodes ?? [], (node) => node.workspaceId === created.workspaceId)
+  if (key) setState({ selectedKey: key })
+  await open({ workspaceId: created.workspaceId, hostId: parent.hostId, identityKey: created.identityKey, label: value.name })
+}
+
+function showNewChild(node: TreeNode, returnFocus: HTMLElement | null): void {
+  const target = targetOf(node)
+  if (!target) return
+  openCreateDialog({
+    t,
+    parentName: target.name,
+    loadAgents: () => orca.plugin.request('agents.list', { hostId: hostOf(node), parent: target }).then((answer) => answer.agents),
+    create: (value) => createChild(node, value),
+    fail,
+    returnFocus
   })
 }
 
-function showColorMenu(row: Row, rowEl: HTMLElement, at?: { x: number; y: number }): void {
-  setState({ selectedKey: row.node.key })
-  const box = rowEl.getBoundingClientRect()
-  const labels = { menu: t.colorMenu, custom: t.customColor, clear: t.clearColor }
-  const current = state.colors[row.node.key] ?? null
-  openColorMenu(at?.x ?? box.left + 24, at?.y ?? box.bottom, current, labels, (color) =>
-    setColor(row.node.key, color)
-  )
+function showDelete(row: Row, returnFocus: HTMLElement | null): void {
+  const node = wholeNode(row.node.key) ?? row.node
+  const target = targetOf(node)
+  if (!target || deleting.has(node.key)) return
+  const children = childTargets(node)
+  const descendants = descendantTargets(node)
+  openDeleteDialog({
+    t,
+    target,
+    children,
+    descendants,
+    folder: node.folder,
+    checkChanges: () => orca.plugin.request('worktree.changes', { hostId: hostOf(node), path: target.path }),
+    run: async (choice) => {
+      deleting.add(node.key)
+      try {
+        return await orca.plugin.request('worktree.delete', { hostId: hostOf(node), target, choice, children, descendants }, { timeoutMs: SLOW_REQUEST_MS })
+      } finally {
+        deleting.delete(node.key)
+      }
+    },
+    fail,
+    onDeleted: () => {
+      // The row goes now, not at the next event; selection moves to the project (or parent) it was in.
+      setState({ selectedKey: row.ancestors[row.ancestors.length - 1] ?? null })
+      if (node.hostId !== null) void refreshHost(node.hostId)
+      void reload()
+    },
+    returnFocus
+  })
 }
 
+/** Opens the worktree menu for a row (New Child Worktree…, Delete…). Other rows have no menu. */
+function showWorktreeMenu(row: Row, rowEl: HTMLElement, at?: { x: number; y: number }): boolean {
+  const node = wholeNode(row.node.key) ?? row.node
+  const items = menuItems(node, { descendants: descendantTargets(node).length, pending: deleting.has(node.key) })
+  if (!items) return false
+  setState({ selectedKey: row.node.key })
+  const box = rowEl.getBoundingClientRect()
+  const label = { delete: items.delete.label === 'deleting' ? t.deletingItem : items.delete.label === 'deleteWithDescendants' ? t.deleteWithDescendants : t.deleteItem }
+  const entries: MenuEntry[] = [
+    ...(items.newChild ? [{ label: t.newChild, icon: 'branchPlus' as const, onSelect: () => showNewChild(node, treeEl) }] : []),
+    ...(items.newChild ? ['separator' as const] : []),
+    {
+      label: label.delete,
+      icon: 'trash' as const,
+      destructive: true,
+      disabled: items.delete.disabled,
+      title: items.delete.primary ? t.primaryBlocked : undefined,
+      onSelect: () => showDelete(row, treeEl)
+    }
+  ]
+  openMenu(entries, { at: at ?? { x: box.left + 24, y: box.bottom }, fromKeyboard: at === undefined, label: t.worktreeMenu, returnFocus: treeEl })
+  return true
+}
 function toggle(key: string, expanded: boolean): void {
   const next = new Set(state.collapsed)
   if (expanded) next.delete(key)
@@ -527,7 +618,7 @@ function notify(title: string, body: string): void {
  * window, attached to the server's live session; if that fails the server opens it in its own window and this
  * one says so.
  */
-async function open(node: TreeNode): Promise<void> {
+async function open(node: Pick<TreeNode, 'workspaceId' | 'hostId' | 'identityKey' | 'label'>): Promise<void> {
   const workspaceId = node.workspaceId
   if (!workspaceId) return
   const host = state.tree?.nodes.find((candidate) => candidate.kind === 'host' && candidate.hostId === node.hostId)
@@ -581,9 +672,8 @@ treeEl.addEventListener('contextmenu', (event) => {
   const row = rows.find((candidate) => candidate.node.key === rowEl?.dataset.key)
   if (!row || !rowEl) return
   event.preventDefault()
-  // The ContextMenu key fires this with no pointer position: open the menu under the row instead.
-  const fromKeyboard = event.clientX === 0 && event.clientY === 0
-  showColorMenu(row, rowEl, fromKeyboard ? undefined : { x: event.clientX, y: event.clientY })
+  // Only worktree rows have a menu; the keyboard keys are handled below, so a pointer is always behind this event.
+  showWorktreeMenu(row, rowEl, { x: event.clientX, y: event.clientY })
 })
 
 const NAV_KEYS: Record<string, NavKey> = {
@@ -604,13 +694,12 @@ treeEl.addEventListener('keydown', (event) => {
     if (result.toggle) toggle(result.toggle.key, result.toggle.expanded)
     return
   }
-  if (event.key === 'F10' && event.shiftKey) {
+  // Shift+F10 and the context-menu key open the selected row's menu, under the row.
+  if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
     const row = rows.find((candidate) => candidate.node.key === state.selectedKey)
     const rowEl = row ? treeEl.querySelector<HTMLElement>(`[data-key="${globalThis.CSS.escape(row.node.key)}"]`) : null
-    if (row && rowEl) {
-      event.preventDefault()
-      showColorMenu(row, rowEl)
-    }
+    event.preventDefault()
+    if (row && rowEl) showWorktreeMenu(row, rowEl)
     return
   }
   if (event.key === 'Enter' || event.key === ' ') {
@@ -671,17 +760,16 @@ async function start(): Promise<void> {
   try {
     const stored = await orca.storage.get(COLLAPSED_KEY)
     const keys = Array.isArray(stored) ? stored.filter((key): key is string => typeof key === 'string') : []
-    const storedColors = parseColors(await orca.storage.get(COLORS_KEY))
     const statuses = parseStatusFilter(await orca.storage.get(STATUS_FILTER_KEY))
     // Keys saved before hosts existed belonged to this machine: move them under its host, once.
     const collapsed = migrateCollapsed(keys)
-    const colors = migrateColors(storedColors)
     const failed = (error: unknown): void => setState({ error: errorText(error) })
     if (collapsed.length !== keys.length || collapsed.some((key, index) => key !== keys[index])) {
       orca.storage.set(COLLAPSED_KEY, collapsed).catch(failed)
     }
-    if (Object.keys(colors).some((key) => !(key in storedColors))) orca.storage.set(COLORS_KEY, colors).catch(failed)
-    state = { ...state, collapsed: new Set(collapsed), colors, statuses }
+    // Background colours are gone: remove what an earlier version stored, once.
+    if ((await orca.storage.get(LEGACY_COLORS_KEY)) !== null) orca.storage.delete(LEGACY_COLORS_KEY).catch(failed)
+    state = { ...state, collapsed: new Set(collapsed), statuses }
   } catch (error: unknown) {
     state = { ...state, error: errorText(error) }
   }

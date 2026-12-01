@@ -1,6 +1,6 @@
 # Pulse Tree for Orca
 
-> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with a status filter and a "needs you" bar, and a left-panel alternative (a button hides Orca's own sidebar).
+> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with a status filter and a "needs you" bar, a right-click worktree menu (New Child Worktree…, Delete…) and a left-panel alternative (a button hides Orca's own sidebar).
 
 把 Orca 的项目和工作区画成 VS Code 资源管理器那样的树：每一层缩进，竖线辅助线串起同一层级，上下级一眼分清。
 
@@ -24,8 +24,11 @@ Your Orca projects and workspaces as a VS Code-style explorer tree, with indent 
 - **键盘操作**：↑↓ 移动，← 折叠或跳到上级，→ 展开或进入第一个子项，Enter / 空格 打开，Home / End 跳到首尾。
 - **筛选**：在顶部输入框里输入文字，匹配项连同它们的上级目录都会显示出来。
 - **收起原侧边栏**：工具栏最右边的按钮可以显示或隐藏 Orca 自带的左侧边栏，用这棵树替代它。
-- **背景色**：在任意一行上右键（或选中后按 Shift+F10 / 菜单键），挑一个颜色、用彩色圆点自定义，或清除。文件夹下面的整组会跟着染上同一个底色，子项可以再单独换色。
-- 折叠状态和背景色会保存下来；新建或删除工作区后，树会自动刷新。
+- **工作区菜单**：在工作区那一行上右键（或选中后按 Shift+F10 / 菜单键）打开，样式照 Orca 自己的右键菜单，↑↓ 选择、Enter 确认、Esc 关闭并把焦点还给这一行。其他行（主机、文件夹、有多个工作区的项目）没有菜单。
+  - **New Child Worktree…**：填名称（必填，规则和 Orca 一样）、选智能体（默认 `claude`，列表就是 Orca 在那台主机上装好的，也可以不启动）、可选的提示词；用 `orca worktree create --parent-worktree …` 建好后，立刻在本窗口打开。文件夹工作区不显示这一项。
+  - **Delete…**：有子工作区时写成「Delete with Descendants…」；主工作区（或文件夹项目的根）灰掉，提示「Primary worktree — can't be deleted. Remove the project instead.」；删除进行中显示「Deleting…」。确认框照搬 Orca 的删除对话框：本机的工作区会先用 `git status` 数出未提交的改动并提醒；Git 拒绝时（有改动、还有运行中的智能体会话等）出现「Force delete」；有子工作区时可以选「全部删除」，或勾选「Detach and keep child workspaces」只删它自己、让子工作区变成顶层。分支只在已合并时才一并删除，和 Orca 一样。
+  - 已配对的服务器上同样可用（命令带 `--environment`）；服务器上的改动 Pulse Tree 看不到，所以只在 Git 拒绝后才出现「Force delete」。失败时用通知显示命令行返回的原话。
+- 折叠状态会保存下来；新建或删除工作区后，树会自动刷新。
 
 ## 安装
 
@@ -44,9 +47,9 @@ Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` �
 | `trusted-worker` | worker 以只读方式读取 Orca 本机的界面状态：用系统的 `sqlite3 -readonly` 读 Orca 用户数据目录里当前配置档的 `profile-state.db`（只取 `ui.acknowledgedAgentsByPaneKey`，即你看过哪些智能体会话），并每秒查看该文件和 `-wal` 的修改时间来感知变化；绝不写入，也不加锁，读不到就退回「已完成 + 未读」。worker 还调用本机的 `orca` 命令行：`orca host list`（主机）、`orca repo list`、`orca worktree list`（项目和工作区）、`orca worktree ps`（智能体状态），对已配对的服务器加 `--environment <名称>`；打开服务器上的工作区时先用 `orca worktree ps` / `orca terminal list`（加 `--environment <名称>`）找到要显示的会话，再用 Orca 自带的运行时客户端（以 `ELECTRON_RUN_AS_NODE` 方式启动 Orca 可执行文件）调用本机的 `terminal.reveal`，失败时退回 `orca worktree activate --environment <名称>`；`orca status --environment` 判断服务器是否在线 |
 | `workspace:read` | 列出工作区，并接收工作区创建、删除、切换的事件 |
 | `agent:read` | 读取智能体状态，并接收 `agent.status.changed` 事件（「已读」记录不在插件 API 里，见上一行） |
-| `workspace:write` | 点击时打开工作区；显示或隐藏左侧边栏 |
-| `storage:own` | 保存哪些节点是折叠的、各行的背景色 |
-| `notifications:show` | 打开工作区失败时弹出提示 |
+| `workspace:write` | 点击时打开工作区；显示或隐藏左侧边栏。菜单里新建、删除工作区由 worker 调用本机的 `orca worktree create` / `orca worktree rm` / `orca worktree set --no-parent`（已配对的服务器加 `--environment <名称>`），并用 `orca agent installed` 列出可选的智能体；确认删除前，对本机的工作区运行 `git -C <路径> status --porcelain`（只读）数出未提交的改动 |
+| `storage:own` | 保存哪些节点是折叠的、状态筛选 |
+| `notifications:show` | 打开、新建、删除工作区失败时弹出提示（附命令行返回的原话） |
 
 如果找不到 `orca` 命令行，插件会退回到插件 API 的 `workspace.list`。这时树照样能显示，但看不到子工作区、未读标记、智能体状态和其他主机，面板底部会写明这一点。
 
@@ -90,7 +93,7 @@ Orca 每次更新都会把补丁冲掉，重新运行一次 `apply` 就行。如
 
 ```sh
 orca plugin dev watch .     # 把这个目录加载进 Orca，保存后自动重载
-orca plugin test .          # 树的构建、筛选、键盘导航的单元测试
+orca plugin test .          # 树的构建、筛选、键盘导航、菜单规则和命令参数的单元测试
 npx -p typescript@5 tsc -p . --noEmit
 orca plugin validate .
 ```
@@ -99,17 +102,19 @@ orca plugin validate .
 
 | 文件 | 内容 |
 | --- | --- |
-| `src/worker.ts` | worker 入口：`tree.load`、`tree.open`、`sidebar.toggle` |
+| `src/worker.ts` | worker 入口：`tree.load`、`tree.open`、`worktree.createChild`、`worktree.delete`、`sidebar.toggle` 等 |
+| `src/actions.ts` | 菜单要执行的命令：新建、删除、分离子工作区、数未提交的改动、列出智能体 |
+| `src/worktrees.ts` | 纯函数：菜单项规则、各命令的参数、名称校验、Git 拒绝删除时哪些能「Force delete」、解析命令行的结果和错误 |
 | `src/acks.ts` | 只读 Orca 的已读记录（`profile-state.db`）并监视它的变化 |
 | `src/source.ts` | 读取数据：优先用 `orca` 命令行（主机、工作区、智能体状态、已配对服务器的轮询和打开），失败时退回到 `workspace.list` |
 | `src/hosts.ts` | 纯函数：把工作区按主机分开，离线主机用最后已知数据 |
 | `src/parse.ts` | 校验命令行和宿主返回的 JSON（含智能体状态的归类） |
 | `src/types.ts`, `src/protocol.ts` | 共用类型，以及 worker 和面板之间的消息 |
 | `src/tree.ts` | 纯函数：把项目和工作区列表组装成目录树 |
-| `src/panel/rows.ts` | 纯函数：可见行、筛选、辅助线高亮、键盘导航、背景色继承 |
+| `src/panel/rows.ts` | 纯函数：可见行、筛选、辅助线高亮、键盘导航 |
 | `src/panel/main.ts` | 面板入口：状态、事件、输入 |
 | `src/panel/view.ts`, `style.ts`, `icons.ts` | DOM 渲染、样式、图标（含状态符号） |
-| `src/panel/colorMenu.ts` | 右键的背景色菜单 |
+| `src/panel/contextMenu.ts`, `dialogs.ts` | 工作区右键菜单，以及新建、删除两个对话框（焦点陷阱、键盘操作） |
 | `src/panel/i18n.ts` | 面板文字（英文和中文） |
 
 ## License

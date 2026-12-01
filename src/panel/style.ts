@@ -32,6 +32,9 @@ export const CSS = `
   /* Host connection dots. */
   --host-online: #16a34a;
   --host-offline: #9a9a9a;
+  /* Orca's menu borders and separators. */
+  --menu-border: #00000012;
+  --menu-separator: #00000012;
 }
 /* Orca tells the panel its theme with a light/dark class on <html>; prefers-color-scheme only
    follows the operating system, which can differ from Orca's own theme. */
@@ -48,6 +51,8 @@ export const CSS = `
   --st-idle: #8f8f8f;
   --host-online: #4ade80;
   --host-offline: #777777;
+  --menu-border: #ffffff17;
+  --menu-separator: #ffffff1a;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -128,7 +133,6 @@ body {
   padding-right: 8px;
   cursor: pointer;
   white-space: nowrap;
-  background: color-mix(in srgb, var(--tint, transparent) 22%, transparent);
 }
 .row:hover { background: color-mix(in srgb, var(--orca-accent) 55%, transparent); }
 .row.current { background: var(--orca-accent); color: var(--orca-accent-foreground); }
@@ -178,7 +182,7 @@ body {
   font-size: 12px;
 }
 .row.current .detail { color: inherit; opacity: 0.75; }
-/* "Needs you" is the only status that tints a row, and it overrides a user colour on that row alone. */
+/* "Needs you" is the only status that tints a row. */
 .row.needs { background: var(--st-needs-tint); }
 .row.needs:hover, .row.needs.selected, .row.needs.current { background: var(--st-needs-strong); }
 .row.needs.current { color: var(--orca-foreground); }
@@ -353,52 +357,129 @@ body {
   line-height: 1.6;
 }
 .message.error { color: var(--orca-destructive); }
-.color-menu {
+/* The worktree menu, after Orca's own context menu: a 12px-rounded popover, 13px items, a red Delete. */
+.ctx {
   position: fixed;
-  z-index: 10;
-  display: grid;
-  grid-template-columns: repeat(4, 22px);
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius, 6px);
+  z-index: 70;
+  min-width: 11rem;
+  max-width: calc(100vw - 8px);
+  padding: 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
   background: var(--orca-popover, var(--orca-background));
   color: var(--orca-popover-foreground, var(--orca-foreground));
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.08);
+  outline: none;
 }
-.swatch {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--orca-foreground) 20%, transparent);
-  border-radius: 50%;
-  cursor: pointer;
+:root.dark .ctx { box-shadow: 0 12px 32px rgb(0 0 0 / 0.45); }
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 16px;
+  cursor: default;
+  outline: none;
+  white-space: nowrap;
 }
-.swatch.chosen, .swatch:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
-.custom {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: conic-gradient(#e5534b, #d8a24a, #57ab5a, #39a0a8, #5b9bd5, #9a7fd1, #d16fa8, #e5534b);
-  cursor: pointer;
+.ctx-item svg { flex: none; width: 15px; height: 15px; stroke-width: 1.5; color: var(--orca-muted-foreground); }
+.ctx-item:focus { background: rgb(0 0 0 / 0.08); }
+:root.dark .ctx-item:focus { background: rgb(255 255 255 / 0.14); }
+.ctx-item.destructive { color: color-mix(in srgb, var(--orca-destructive) 78%, black); }
+:root.dark .ctx-item.destructive { color: var(--orca-destructive); }
+.ctx-item.destructive svg { color: currentColor; }
+.ctx-item.destructive:focus { background: color-mix(in srgb, var(--orca-destructive) 10%, transparent); }
+:root.dark .ctx-item.destructive:focus { background: color-mix(in srgb, var(--orca-destructive) 20%, transparent); }
+.ctx-item[data-disabled] { opacity: 0.4; }
+.ctx-sep { height: 1px; margin: 6px -6px; background: var(--menu-separator); }
+/* The dialogs: Orca's modal look in the panel's width. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 12px;
+  overflow: auto;
+  background: rgb(0 0 0 / 0.5);
 }
-.custom::-webkit-color-swatch-wrapper { padding: 0; }
-.custom::-webkit-color-swatch { border: 0; opacity: 0; }
-.custom:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
-.clear {
-  grid-column: span 3;
-  height: 22px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--orca-muted-foreground);
-  font: inherit;
+.dialog {
+  width: 100%;
+  max-width: 440px;
+  padding: 16px;
+  border: 1px solid var(--orca-border);
+  border-radius: 12px;
+  background: var(--orca-popover, var(--orca-background));
+  color: var(--orca-popover-foreground, var(--orca-foreground));
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.18);
+  user-select: text;
+}
+.dialog-title { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.dialog-desc { margin: 0 0 12px; font-size: 13px; color: var(--orca-muted-foreground); overflow-wrap: anywhere; }
+.dialog-body { display: flex; flex-direction: column; gap: 10px; }
+.dialog-card, .dialog-list {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--orca-border);
+  border-radius: 8px;
   font-size: 12px;
+}
+.dialog-list { list-style: none; max-height: 140px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.dialog-list li { display: flex; flex-direction: column; min-width: 0; }
+.dialog-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.dialog-path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--orca-muted-foreground); overflow-wrap: anywhere; }
+.dialog-changes { margin-top: 4px; color: var(--orca-muted-foreground); }
+.dialog-changes.lost { color: var(--orca-destructive); font-weight: 600; }
+.dialog-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.dialog-check input { margin: 2px 0 0; accent-color: var(--orca-primary); }
+.dialog-check-label { display: flex; flex-direction: column; gap: 2px; }
+.dialog-hint { font-size: 12px; color: var(--orca-muted-foreground); }
+.dialog-error { font-size: 12px; color: var(--orca-destructive); }
+.dialog-error[hidden] { display: none; }
+.dialog-error p { margin: 0 0 6px; }
+.dialog-details summary { cursor: pointer; color: var(--orca-muted-foreground); }
+.dialog-details pre { margin: 6px 0 0; max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--orca-foreground); }
+.dialog-field { display: flex; flex-direction: column; gap: 4px; }
+.dialog-field label { font-size: 12px; font-weight: 500; color: var(--orca-muted-foreground); }
+.dialog-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--orca-input);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+textarea.dialog-input { resize: vertical; min-height: 60px; }
+select.dialog-input { background: var(--orca-popover, var(--orca-background)); }
+.dialog-input:focus-visible { border-color: var(--orca-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--orca-ring) 40%, transparent); }
+.dialog-input[aria-invalid='true'] { border-color: var(--orca-destructive); }
+.dialog-input:disabled { opacity: 0.5; }
+.dialog-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--orca-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
   cursor: pointer;
 }
-.clear:hover, .clear:focus-visible { background: var(--orca-accent); color: var(--orca-accent-foreground); outline: none; }
+.btn:hover:not(:disabled) { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.btn:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { border-color: transparent; background: var(--orca-primary); color: var(--orca-primary-foreground); }
+.btn.primary:hover:not(:disabled) { background: var(--orca-primary); color: var(--orca-primary-foreground); filter: brightness(1.1); }
+.btn.danger { border-color: transparent; background: var(--orca-destructive); color: #fff; }
+.btn.danger:hover:not(:disabled) { background: var(--orca-destructive); color: #fff; filter: brightness(1.08); }
 .footer {
   padding: 4px 10px 6px;
   font-size: 11px;

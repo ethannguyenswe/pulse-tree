@@ -5,13 +5,12 @@
 import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
 import { statusName, type Strings } from './i18n'
 import { icon, kindIcon, statusGlyph } from './icons'
-import { formatAge, rollup, statusCounts, tintOf, type Row } from './rows'
+import { formatAge, rollup, statusCounts, type Row } from './rows'
 import { BASE_PADDING, INDENT, guideOffset } from './style'
 
 export interface RowMarks {
   readonly selectedKey: string | null
   readonly currentWorkspaceId: string | null
-  readonly colors: Readonly<Record<string, string>>
   readonly activeGuideKey: string | null
   /** False when agent status is unavailable: rows then show the unread dot and no status column. */
   readonly hasStatus: boolean
@@ -127,9 +126,6 @@ function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
   }
   const label = node.kind === 'host' ? hostAriaLabel(node, marks.hasStatus, t) : status ? ariaLabel(row, marks, t) : null
   if (label) el.setAttribute('aria-label', label)
-  const tint = tintOf(row, marks.colors)
-  if (tint) el.style.setProperty('--tint', tint)
-
   const twistie = element('span', 'twistie')
   if (row.expandable) twistie.appendChild(icon('chevron'))
   const kind = node.kind === 'host' ? hostIcon(node) : element('span', 'icon')
@@ -190,8 +186,7 @@ function signature(row: Row, marks: RowMarks): string {
     row.expandable,
     row.expanded,
     marks.hasStatus,
-    marks.hasStatus && node.workspaceId === null && row.expandable && !row.expanded ? rollup(node) : null,
-    tintOf(row, marks.colors)
+    marks.hasStatus && node.workspaceId === null && row.expandable && !row.expanded ? rollup(node) : null
   ])
 }
 

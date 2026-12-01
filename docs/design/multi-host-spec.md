@@ -335,6 +335,10 @@ These override §3 and §9 where they differ.
    - New Child Worktree asks for a name, an agent (default `claude`) and an optional prompt, creates it
      with `orca worktree create --parent-worktree …`, then opens it in this window.
    - Both work on paired servers via `--environment`.
+   Outcome (2026-12-01): implemented as `src/worktrees.ts`, `src/actions.ts`, `src/panel/contextMenu.ts` and `dialogs.ts`; the
+   CLI facts (no dirtiness in the CLI, `--delete-branch` semantics, error shapes, which refusals can be forced) are in the last
+   section of `data-findings.md`. Menu labels: "New Child Worktree…", "Delete…" (Orca's bare "Delete" gets the ellipsis here
+   because it opens a dialog), "Delete with Descendants…", "Deleting…".
 
 ## 11. Status chips replace the filter popover (2026-12-01)
 

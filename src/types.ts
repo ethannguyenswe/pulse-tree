@@ -82,6 +82,12 @@ export interface TreeNode {
   /** Agent status of an openable row; null on containers, or when status is unavailable. */
   readonly status: WorktreeStatus | null
   readonly statusSince: number | null
+  /** Openable rows only: the project the worktree belongs to, which `orca worktree create` needs. */
+  readonly repoId: string | null
+  /** Openable rows only: the project's primary worktree (or a folder project's root), which cannot be deleted. */
+  readonly primary: boolean
+  /** Openable rows only: a plain-folder workspace, not a Git worktree. */
+  readonly folder: boolean
   readonly children: readonly TreeNode[]
 }
 

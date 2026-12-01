@@ -20,6 +20,9 @@ const PATHS = {
   // Three lines getting shorter: the status filter.
   filter: ['M2 4h12', 'M4 8h8', 'M6 12h4'],
   sidebar: ['M2 3h12v10H2z', 'M6 3v10'],
+  // The worktree menu: a branch with a plus (New Child Worktree), a bin (Delete).
+  branchPlus: ['M4.5 2.5v8', 'M4.5 13.5a1.2 1.2 0 1 0 0 .01', 'M4.5 2.5a1.2 1.2 0 1 0 0 .01', 'M11 4.5a1.2 1.2 0 1 0 0 .01', 'M11 5.7c0 3-6.5 2-6.5 4.8', 'M12.5 10.5v4', 'M10.5 12.5h4'],
+  trash: ['M2.5 4h11', 'M6 4V2.5h4V4', 'M4 4l.7 9.5h6.6L12 4', 'M6.5 7v4', 'M9.5 7v4'],
   // A host: a laptop for this machine, a server rack for an SSH target or a paired server.
   laptop: ['M3.5 3.5h9v7h-9z', 'M1.5 12.5h13'],
   server: ['M2.5 2.5h11v4.5h-11z', 'M2.5 9h11v4.5h-11z', 'M5 4.75h.01', 'M5 11.25h.01']

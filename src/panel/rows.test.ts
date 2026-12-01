@@ -7,20 +7,17 @@ import {
   focusedWorkspaceId,
   formatAge,
   migrateCollapsed,
-  migrateColors,
   jumpPosition,
   navigate,
   needsHosts,
   needsKeys,
   nextNeeds,
-  parseColors,
   parseStatusFilter,
   pathTo,
   planJump,
   rollup,
   selectedStatuses,
   statusCounts,
-  tintOf,
   toggleStatus,
   visibleRows
 } from './rows'
@@ -43,6 +40,9 @@ function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> 
     identityKey: null,
     status: null,
     statusSince: null,
+    repoId: null,
+    primary: false,
+    folder: false,
     children,
     ...fields
   }
@@ -118,25 +118,6 @@ test('pathTo and containerKeys', () => {
   assert.deepEqual(pathTo(tree, (candidate) => candidate.key === 'home'), [])
   assert.equal(pathTo(tree, () => false), null)
   assert.deepEqual(containerKeys(tree), ['work', 'audio'])
-})
-
-test('a coloured row tints its group, and the nearest colour wins', () => {
-  const colors = { work: '#e5534b', audio: '#5b9bd5' }
-  const tints = visibleRows(tree, new Set()).map((row) => [row.node.key, tintOf(row, colors)])
-  assert.deepEqual(tints, [
-    ['work', '#e5534b'],
-    ['audio', '#5b9bd5'],
-    ['asr', '#5b9bd5'],
-    ['tts', '#5b9bd5'],
-    ['ana', '#e5534b'],
-    ['home', null]
-  ])
-})
-
-test('parseColors keeps only #rrggbb values', () => {
-  assert.deepEqual(parseColors({ a: '#A1b2C3', b: 'red', c: 3, d: '#fff;x' }), { a: '#A1b2C3' })
-  assert.deepEqual(parseColors(null), {})
-  assert.deepEqual(parseColors('x'), {})
 })
 
 test('anyExpanded: open while at least one container is not collapsed', () => {
@@ -359,11 +340,7 @@ test('the focused workspace is never a paired server’s worktree, so the same n
   assert.equal(focusedWorkspaceId(nodes, { displayName: 'main', branch: 'main' }, null), 'ws-1')
 })
 
-test('stored collapse state and colours migrate to the local host, keeping their values', () => {
+test('stored collapse state migrates to the local host, keeping its values', () => {
   assert.deepEqual(migrateCollapsed(['dir:/a', 'repo:r', 'host:ssh-1/repo:r', 'dir:/a']), ['host:local/dir:/a', 'host:local/repo:r', 'host:ssh-1/repo:r'])
   assert.deepEqual(migrateCollapsed(migrateCollapsed(['dir:/a'])), ['host:local/dir:/a'])
-  assert.deepEqual(migrateColors({ 'wt:x': '#e5534b', 'host:local/dir:/a': '#57ab5a' }), {
-    'host:local/wt:x': '#e5534b',
-    'host:local/dir:/a': '#57ab5a'
-  })
 })
