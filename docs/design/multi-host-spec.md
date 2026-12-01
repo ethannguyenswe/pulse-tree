@@ -392,3 +392,4 @@ Outcome (2026-12-01): implemented in `src/panel/rows.ts` (state changes `reduceS
   Changing the scope's statuses with Alt+click starts the kept set afresh from what matches; plain data updates only add to it.
 - The first Escape in the text box clears the text; with none left it leaves the scope. A menu or dialog that is open takes Escape first.
 - A paired server's detail is `server`: `orca host list` names it by its address and has no other, so the row already shows it.
+- The screenshots come from `docs/dev/screenshots/` (real panel code, headless Chrome, made-up data), not from a sample mode in the plugin.

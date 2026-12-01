@@ -4,7 +4,11 @@
 
 Your Orca hosts, projects and worktrees as a VS Code-style explorer tree, with indent guides that make every level easy to follow, and each worktree's agent status at a glance.
 
-<img src="docs/screenshot.png" width="350" alt="Pulse Tree panel: a filter box and toolbar, four status chips with counts, then this machine and two paired servers online with per-status counts, and four SSH hosts offline">
+| The tree | A host scope (build-01, Done) |
+| --- | --- |
+| <img src="docs/screenshot.png" width="300" alt="Pulse Tree panel with sample data: a filter box and toolbar, four status chips with counts, a bar saying two worktrees need you, the MacBook host expanded with a status column, two paired servers online and one SSH host offline"> | <img src="docs/screenshot-scope.png" width="300" alt="Pulse Tree panel with sample data in a host scope: a bar reading build-01, Done, 3 with Mark all seen and a close button, the other hosts collapsed, and build-01's three done worktrees as a flat list with their project, age and glyph"> |
+
+Both screenshots use made-up sample data (see [Development](#development)).
 
 ## Features
 
@@ -102,8 +106,10 @@ orca plugin dev watch .     # load this folder into Orca; reloads on save
 orca plugin test .          # unit tests: tree building, filtering, keyboard navigation, menu rules, command arguments
 npx -p typescript@5 tsc -p . --noEmit
 orca plugin validate .
-orca plugin shot local.pulse-tree --width 360 --out docs/screenshot.png   # capture the panel as Orca draws it
+orca plugin shot local.pulse-tree --width 360 --out shot.png   # capture the panel as Orca draws it (with your own data)
 ```
+
+The README screenshots are not from a real machine: `docs/dev/screenshots/` renders this repo's panel code in headless Chrome against made-up sample data (`MacBook`, `build-01`, `build-02`, `github-personal`), so no real host names or addresses appear. `docs/dev/screenshots/shoot.sh` rebuilds both PNGs (needs Google Chrome and `npx`); nothing of it is loaded by the plugin.
 
 Terms (Host, Worktree, Agent session, Agent status, Needs you, Done, …) are defined in [GLOSSARY.md](GLOSSARY.md). The design is in [docs/design/multi-host-spec.md](docs/design/multi-host-spec.md), with the data the design rests on in [docs/design/data-findings.md](docs/design/data-findings.md).
 
@@ -127,6 +133,7 @@ Code structure:
 | `src/panel/contextMenu.ts`, `dialogs.ts` | The worktree right-click menu, and the New Child Worktree and Delete dialogs (focus trap, keyboard) |
 | `src/panel/i18n.ts` | The panel's text, in English and Chinese |
 | `src/*.test.ts`, `src/panel/rows.test.ts` | Unit tests for acks, parse, tree, worktrees and rows |
+| `docs/dev/screenshots/` | Sample data and the headless-Chrome script behind the README screenshots (dev only, not part of the plugin) |
 
 ## License
 
