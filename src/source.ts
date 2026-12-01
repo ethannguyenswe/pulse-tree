@@ -21,6 +21,7 @@ import {
   withStatus,
   type StatusReport
 } from './parse'
+import { readAcks } from './acks'
 import { resolveHost, splitByHost, tagHost, type HostData, type Snapshot } from './hosts'
 import { buildHostTree, compareHosts, hostNode } from './tree'
 import type { HostInfo, ProjectTree, TreeNode } from './types'
@@ -85,10 +86,11 @@ async function loadStatus(
 /** Projects and worktrees of this machine (with its SSH targets), or of one paired server. */
 async function loadData(cli: string, orca: OrcaWorkerApi, environment: string | null, timeout: number): Promise<HostData> {
   const where = reach(environment)
-  const [repoOut, worktreeOut, reports] = await Promise.all([
+  const [repoOut, worktreeOut, reports, acks] = await Promise.all([
     runCli(cli, ['repo', 'list', ...where], timeout),
     runCli(cli, ['worktree', 'list', ...where], timeout),
-    loadStatus(cli, orca, environment, timeout)
+    loadStatus(cli, orca, environment, timeout),
+    readAcks(orca)
   ])
   const repoResult = cliResult(repoOut)
   const worktreeResult = cliResult(worktreeOut)
@@ -96,7 +98,7 @@ async function loadData(cli: string, orca: OrcaWorkerApi, environment: string | 
   const worktrees = parseList(worktreeResult.worktrees, parseCliWorktree)
   return {
     repos: parseList(repoResult.repos, parseRepo),
-    worktrees: reports ? withStatus(worktrees, reports) : worktrees,
+    worktrees: reports ? withStatus(worktrees, reports, Date.now(), acks) : worktrees,
     hasStatus: reports !== null
   }
 }

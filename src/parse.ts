@@ -192,6 +192,12 @@ export interface AgentReport {
   readonly updatedAt: number | null
   /** Whether a structured chat owns it: Orca then never lets it go stale. */
   readonly hostOwned: boolean
+  /** The pane that runs it (`<tabId>:<leafId>`), the key of Orca's acknowledgement; null for a subagent. */
+  readonly paneKey: string | null
+  /** When it entered `state` by its own top-level clock (ms): what Orca compares with the acknowledgement. */
+  readonly startedAt: number | null
+  /** True for an agent of its own pane, false for a subagent. Only these can be unseen. */
+  readonly topLevel: boolean
 }
 
 /** What `orca worktree ps` knows about one worktree. */
@@ -221,7 +227,16 @@ function parseAgent(value: unknown, inherited: Freshness | null): AgentReport | 
     (main && main.state === state ? time(main.stateStartedAt) : null) ?? time(value.stateStartedAt) ?? time(value.updatedAt)
   // A subagent row carries no clock of its own: it is as fresh as the agent that runs it.
   const fresh = inherited ?? { updatedAt: time(value.updatedAt), hostOwned: bool(value.structuredHostOwned) }
-  return { state, since, updatedAt: fresh.updatedAt, hostOwned: fresh.hostOwned }
+  const top = inherited === null
+  return {
+    state,
+    since,
+    updatedAt: fresh.updatedAt,
+    hostOwned: fresh.hostOwned,
+    paneKey: top ? str(value.paneKey) : null,
+    startedAt: top ? time(value.stateStartedAt) : null,
+    topLevel: top
+  }
 }
 
 /** The agents of a `ps` row, subagents included; entries that are not objects are dropped. */
@@ -285,12 +300,54 @@ function earliest(times: readonly (number | null)[]): number | null {
   return known.length > 0 ? Math.min(...known) : null
 }
 
+/** When Orca last saw each agent pane (ms), by pane key: `ui.acknowledgedAgentsByPaneKey` in its profile state. */
+export type Acks = ReadonlyMap<string, number>
+
+/** A paired server's panes are keyed `web-terminal-<paneKey>` in the acknowledgement map. */
+const REMOTE_PANE_PREFIX = 'web-terminal-'
+
+/**
+ * The acknowledgement map from the JSON object Orca stores, or null when the text is not one. Entries that are
+ * not a positive number are dropped.
+ */
+export function parseAcks(text: string): Acks | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isObject(parsed)) return null
+  const acks = new Map<string, number>()
+  for (const [key, value] of Object.entries(parsed)) {
+    const at = time(value)
+    if (at !== null) acks.set(key, at)
+  }
+  return acks
+}
+
+/** When the user last viewed a pane: a local one is keyed by its pane key, a paired server's with the prefix. */
+export function ackedAt(acks: Acks, paneKey: string): number {
+  return Math.max(acks.get(paneKey) ?? 0, acks.get(REMOTE_PANE_PREFIX + paneKey) ?? 0)
+}
+
+/** Orca's `unseen`: a finished top-level agent whose pane was last viewed before it finished. */
+function isUnseen(agent: AgentReport, acks: Acks): boolean {
+  return agent.state === 'done' && agent.topLevel && agent.paneKey !== null && agent.startedAt !== null && ackedAt(acks, agent.paneKey) < agent.startedAt
+}
+
 /**
  * A worktree's status is its most urgent agent: needs > working > done > idle (docs/design/data-findings.md).
- * `done` also needs the worktree to be unread: looking at it turns it idle. `since` is when the winning
- * agents entered that state, so the age shows how long a worktree has waited; an idle one falls back to its last activity.
+ * `done` is Orca's Agent Dashboard rule: a finished top-level agent whose pane the user has not viewed since it
+ * finished (`acks`). Without the acknowledgements (`null`: Orca's state could not be read) it is a finished agent
+ * in a worktree that is unread. `since` is when the winning agents entered that state, so the age shows how long a
+ * worktree has waited; an idle one falls back to its last activity.
  */
-export function mapStatus(report: StatusReport, now: number = Date.now()): { status: WorktreeStatus; since: number | null } {
+export function mapStatus(
+  report: StatusReport,
+  now: number = Date.now(),
+  acks: Acks | null = null
+): { status: WorktreeStatus; since: number | null } {
   const live = report.agents.filter((agent) => isLive(agent, now))
   const inState = (match: (agent: AgentReport) => boolean): number | null => earliest(live.filter(match).map((a) => a.since))
   if (needsYou(report, live)) {
@@ -301,8 +358,13 @@ export function mapStatus(report: StatusReport, now: number = Date.now()): { sta
   if (report.rollup === 'working' || report.rollup === 'monitoring' || live.some((agent) => agent.state === 'working')) {
     return { status: 'working', since: inState((agent) => agent.state === 'working') ?? report.lastActivityAt }
   }
-  if (report.unread && report.agents.some((agent) => agent.state === 'done')) {
-    return { status: 'done', since: earliest(report.agents.filter((agent) => agent.state === 'done').map((agent) => agent.since)) ?? report.lastActivityAt }
+  const unseen = acks
+    ? report.agents.filter((agent) => isUnseen(agent, acks))
+    : report.unread
+      ? report.agents.filter((agent) => agent.state === 'done')
+      : []
+  if (unseen.length > 0) {
+    return { status: 'done', since: earliest(unseen.map((agent) => agent.since)) ?? report.lastActivityAt }
   }
   const latest = Math.max(0, ...report.agents.map((agent) => agent.since ?? 0))
   return { status: 'idle', since: latest > 0 ? latest : report.lastActivityAt }
@@ -312,11 +374,12 @@ export function mapStatus(report: StatusReport, now: number = Date.now()): { sta
 export function withStatus(
   worktrees: readonly WorktreeInfo[],
   reports: ReadonlyMap<string, StatusReport>,
-  now: number = Date.now()
+  now: number = Date.now(),
+  acks: Acks | null = null
 ): WorktreeInfo[] {
   return worktrees.map((worktree) => {
     const report = reports.get(worktree.id)
-    const { status, since } = report ? mapStatus(report, now) : { status: 'idle' as const, since: null }
+    const { status, since } = report ? mapStatus(report, now, acks) : { status: 'idle' as const, since: null }
     return { ...worktree, status, statusSince: since }
   })
 }

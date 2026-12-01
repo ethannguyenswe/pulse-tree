@@ -642,6 +642,11 @@ orca.on('workspace.changed', ({ context }) => {
   reloadSoon()
 })
 orca.on('agent.status.changed', reloadSoon)
+// The user viewed an agent pane in Orca: its Done turns Idle, on this machine and on paired servers alike.
+orca.plugin.on('acks.changed', () => {
+  reloadSoon()
+  void refreshRemote()
+})
 orca.on('workspace.created', reloadSoon)
 orca.on('workspace.removed', reloadSoon)
 document.addEventListener('visibilitychange', () => {
@@ -649,6 +654,13 @@ document.addEventListener('visibilitychange', () => {
   reloadSoon()
   void refreshRemote()
 })
+// The worker watches Orca's profile state for viewed panes; Orca stops an idle worker after 5 minutes, so ask it now and then.
+const WATCH_KEEPALIVE_MS = 60_000
+const keepWatching = (): void => {
+  if (document.visibilityState === 'visible') orca.plugin.request('acks.watch').catch(() => undefined)
+}
+setInterval(keepWatching, WATCH_KEEPALIVE_MS)
+keepWatching()
 // Paired servers have no events: while the panel is visible they are asked again every few seconds.
 setInterval(() => {
   if (document.visibilityState === 'visible' && !inflight) void refreshRemote()

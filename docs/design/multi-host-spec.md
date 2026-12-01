@@ -320,6 +320,8 @@ These override §3 and §9 where they differ.
    `web-terminal-<paneKey>`). If that read fails, fall back to the previous rule (done + unread).
    Opening a worktree from Pulse Tree reveals the session's pane, so Orca acknowledges it as usual.
    Draft an upstream request for Orca to expose this in `orca worktree ps` (do not file it).
+   Outcome (2026-12-01): implemented as `src/acks.ts`; the rule, sources, live trigger and scan are in the last
+   sections of `data-findings.md`. The upstream request is `orca-upstream-request.md`.
 2. **Background colours are removed entirely**: the colour menu, stored colours, inherited tints and
    their storage key. Old stored colours are deleted once.
 3. **Right-click menu** on a worktree row only, drawn by Pulse Tree in Orca's style (Orca's own popup

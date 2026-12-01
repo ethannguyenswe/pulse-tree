@@ -2,9 +2,33 @@
 // pressed. Orca transpiles this file when it loads; there is no build step.
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
+import { watchAcks } from './acks'
 import { loadEnvironment, loadTree, openRemote } from './source'
 
+let stopWatching: (() => void) | null = null
+
+/**
+ * Viewing an agent pane in Orca turns its Done into Idle, and Orca fires no event for it: watch its profile state
+ * and tell the panel. Idempotent, so a panel can call it again to keep the worker (and the watcher) running.
+ */
+function ensureWatching(orca: OrcaWorkerApi): boolean {
+  if (stopWatching) return true
+  stopWatching = watchAcks(orca, () => {
+    orca.log('Orca acknowledged or reopened an agent pane; refreshing Done')
+    orca.panels.post('acks.changed', {})
+  })
+  return true
+}
+
+export function deactivate(): void {
+  stopWatching?.()
+  stopWatching = null
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
+  ensureWatching(orca)
+  orca.panels.handle('acks.watch', () => ({ watching: ensureWatching(orca) }))
+
   orca.panels.handle('tree.load', () => loadTree(orca))
 
   orca.panels.handle('tree.remote', async ({ hostId }) => {

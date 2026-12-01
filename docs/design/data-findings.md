@@ -27,7 +27,7 @@ the agent needs a person.
 `stateStartedAt`, `mainAgent`, `subagents[]`, `programStatus`, `interrupted`. Seen pairings:
 `working`+[working], `active`+[done], `active`+[], `inactive`+[]. Orca's roll-up can also emit
 `permission`, `failed`, `monitoring`, `unconfirmed`, `interrupted`. The roll-up shows finished agents
-as `active`, so **Done must come from the agent rows plus `unread`**.
+as `active`, so **Done must come from the agent rows plus Orca's per-pane acknowledgement** (section "Done = unseen"; `unread` is only the fallback).
 
 ### Plugin host API
 
@@ -79,8 +79,8 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 | --- | --- |
 | `needs` | any live agent (or subagent) `blocked` / `waiting`; roll-up `permission`. Nothing else: Orca's Agent Dashboard buckets only `blocked`/`waiting` as `attention`, and its sidebar draws `failed` as a red dot and `interrupted` as a grey dot, not as attention |
 | `working` | any live agent (or subagent) `working`, a `monitoring` one included; roll-up `working` or `monitoring` |
-| `done` | an agent `done` and the worktree `unread` |
-| `idle` | everything else, including `failed`, `interrupted`, `unconfirmed`, `monitoring`, `active`, `inactive`, no agents, an agent that is no longer live (below), and a finished agent that is already read. An agent the user stopped with Esc is `state:"done"`, `interrupted:true`, `mainAgent.outcome:"cancellation"` and the worktree's roll-up stays `active`: it is `done` while unread, else `idle` |
+| `done` | a top-level agent `done` whose pane the user has not viewed since it finished: `max(acks[paneKey], acks['web-terminal-'+paneKey]) < stateStartedAt` (Orca's `unseen`; see "Done = unseen"). Fallback when Orca's state cannot be read: an agent `done` and the worktree `unread` |
+| `idle` | everything else, including `failed`, `interrupted`, `unconfirmed`, `monitoring`, `active`, `inactive`, no agents, an agent that is no longer live (below), and a finished agent whose pane was already viewed. An agent the user stopped with Esc is `state:"done"`, `interrupted:true`, `mainAgent.outcome:"cancellation"` and the worktree's roll-up stays `active`: it is `done` while unseen, else `idle` |
 
 ## Open, to verify live in a dev plugin
 
@@ -165,3 +165,44 @@ back to the server window. Revealing a structured chat tab and a terminal tab bo
 The route depends on Orca's internal client module path and on `terminal.reveal`, which are not documented API.
 It needs a macOS app bundle (`.app/Contents`). When anything in it fails, Pulse Tree asks the server's window and
 shows the notification. Re-check after each Orca update.
+
+## Done = unseen (Orca 1.4.284, checked live 2026-12-01)
+
+Orca's Agent Dashboard files a finished agent under `done` only while its pane is **unseen**:
+`acknowledgedAgentsByPaneKey[paneKey] ?? 0 < the agent's stateStartedAt`. The renderer's `acknowledgeAgents` stores
+`max(Date.now(), turnStart)` when the user views the pane, clicks the agent in the dashboard, or marks the worktree
+read. It is a different thing from the worktree's `unread` mark: every `unread` in `ps` was `false` while the
+dashboard showed 21 done worktrees.
+
+- **Source.** Only in Orca's profile state: `<userData>/profiles/<active profile>/profile-state.db`, table
+  `profile_state_documents`, row `domain = 'ui'`, JSON `payload.acknowledgedAgentsByPaneKey` (a map of pane key to
+  ms; ~100 entries, ~10 KB). Neither `orca worktree ps` / `agent list` nor the plugin API (`workspace.list
+  {includeStatus}`, `agents.list`) exposes it. A paired server's panes are keyed `web-terminal-<paneKey>`; the
+  `paneKey` (`<tabId>:<leafId>`) is on each top-level agent of `ps`.
+- **Profile.** `<userData>` is `$ORCA_USER_DATA_PATH` if set, else the platform default (macOS `~/Library/Application
+  Support/orca`, Linux `$XDG_CONFIG_HOME` or `~/.config` + `/orca`, Windows `%APPDATA%\orca`). The active profile
+  is `activeProfileId` in `orca-profile-index.json` (or `.bak`), default `local-default`.
+- **How it is read.** The worker runs `sqlite3 -readonly <db> "select coalesce(json_extract(payload,
+  '$.acknowledgedAgentsByPaneKey'),'{}') ..."` (`/usr/bin/sqlite3`, shipped with macOS). `-readonly` opens the WAL
+  database without a write lock, so Orca's writer is never blocked, and it sees what is still in the log; `immutable`
+  would skip the log and show a stale map, so it is not used. `node:sqlite` was not chosen: the worker's Node version
+  is Orca's choice. A read takes ~7 ms and is shared for 1 s. Any failure (no `sqlite3`, no profile, no `ui` row)
+  leaves the map unavailable and Done falls back to "finished agent + worktree unread".
+- **Rule in Pulse Tree.** Done = a top-level (not subagent) `done` agent with a pane key and `stateStartedAt`
+  (the raw top-level value, not `mainAgent`'s) that is unseen. Needs, working and the 30-minute liveness test are
+  unchanged and come first.
+- **Live updates.** Orca fires no event when a pane is acknowledged (`agent.status.changed`, `workspace.changed`
+  are not sent), and `fs.watch` on the profile folder reports nothing because Orca rewrites the fixed-size WAL in
+  place. The worker therefore polls the `mtime`/size of `profile-state.db` and `-wal` with `fs.watchFile` (1 s, a
+  `stat`), waits 300 ms, reads the map, and posts `acks.changed` to the panel only if the map changed (the file also
+  changes for unrelated saves). Seen live: a pane viewed at t, the ack in the database ~2 s later, the panel
+  told ~1.5 s after that. The panel reloads and asks the paired servers again. Orca stops an idle worker after 5
+  minutes, so the panel sends `acks.watch` every minute while visible (it also re-arms the watcher).
+- **Viewing.** Orca counts a pane as viewed only with its window focused and the user in the pane. Opening a worktree
+  with `orca worktree activate` or `terminal switch` from the CLI did not write an acknowledgement; `tree.open`
+  on a paired server's worktree (Pulse Tree's own open, which reveals the session's pane) did, within 2 s. Opening a
+  worktree whose agent pane is not the one on screen did not.
+- **Scan (2026-12-01, 3 hosts: this machine, 172.16.1.30, 100.96.105.58).** Pulse Tree's worker answer against the
+  rule computed independently from fresh `ps` dumps and the map: 21 done worktrees (1 + 19 + 1) on both sides, 0
+  mismatches; after four panes were viewed, 17 and 17, 0 mismatches. Orca's sidebar badge for the Agent Dashboard
+  counts agents, not worktrees, and was not used as the reference.

@@ -19,7 +19,7 @@ _Avoid_: blocked, waiting, attention
 
 **Working**: An agent in the Worktree is running.
 
-**Done**: An agent in the Worktree finished and the user has not looked at the Worktree since. Looking at it turns it Idle.
+**Done**: An Agent session in the Worktree finished and the user has not viewed its pane since, as Orca's Agent Dashboard counts it (the per-pane acknowledgement, not the Worktree's unread mark). Viewing that session in Orca turns it Idle.
 
 **Idle**: No agent is running or waiting, and nothing finished is unseen.
 

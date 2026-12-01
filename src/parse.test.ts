@@ -1,10 +1,10 @@
 import { assert, test } from 'orca/testing'
-import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRow, pickSessionPane, splitPaneKey, withStatus, type AgentReport, type StatusReport } from './parse'
+import { ackedAt, mapStatus, parseAcks, parseCliWorktree, parseConnection, parseHosts, parseStatusRow, pickSessionPane, splitPaneKey, withStatus, type Acks, type AgentReport, type StatusReport } from './parse'
 
 const NOW = 1_800_000_000_000
 
 function agent(state: string | null, since: number | null = NOW - 60_000): AgentReport {
-  return { state, since, updatedAt: null, hostOwned: false }
+  return { state, since, updatedAt: null, hostOwned: false, paneKey: null, startedAt: null, topLevel: true }
 }
 
 function report(agents: AgentReport[], fields: Partial<StatusReport> = {}): StatusReport {
@@ -68,6 +68,95 @@ test('done needs the worktree to be unread: reading it turns it idle', () => {
 test('a working or monitoring roll-up counts even when no agent row says so', () => {
   assert.equal(mapStatus(report([], { rollup: 'working' })).status, 'working')
   assert.equal(mapStatus(report([], { rollup: 'monitoring' })).status, 'working')
+})
+
+// ---------------------------------------------------------------- done = unseen, as Orca's dashboard has it
+
+const PANE = 'tab-1:6f1c0000-0000-4000-8000-000000000001'
+const FINISHED = NOW - 600_000
+
+/** A finished top-level agent in `PANE`, as `orca worktree ps` reports it. */
+function finished(fields: Record<string, unknown> = {}): StatusReport {
+  const row = parseStatusRow({
+    worktreeId: 'r::/p',
+    status: 'active',
+    sidebarStatus: 'active',
+    unread: false,
+    lastActivityAt: FINISHED,
+    agents: [{ state: 'done', paneKey: PANE, stateStartedAt: FINISHED, updatedAt: FINISHED, ...fields }]
+  })
+  if (!row) throw new Error('row did not parse')
+  return row.report
+}
+
+test('a finished agent is done until its pane is viewed, whatever the worktree\'s unread mark says', () => {
+  const never: Acks = new Map()
+  const before: Acks = new Map([[PANE, FINISHED - 1]])
+  assert.equal(mapStatus(finished(), NOW, never).status, 'done')
+  assert.equal(mapStatus(finished(), NOW, before).status, 'done')
+  assert.equal(mapStatus({ ...finished(), unread: true }, NOW, before).status, 'done')
+  assert.deepEqual(mapStatus(finished(), NOW, never), { status: 'done', since: FINISHED })
+})
+
+test('viewing the pane at or after the agent finished turns it idle, even while the worktree is unread', () => {
+  const at: Acks = new Map([[PANE, FINISHED]])
+  const after: Acks = new Map([[PANE, FINISHED + 5]])
+  assert.equal(mapStatus(finished(), NOW, at).status, 'idle')
+  assert.equal(mapStatus({ ...finished(), unread: true }, NOW, after).status, 'idle')
+  // a new turn that finishes later is unseen again
+  assert.equal(mapStatus(finished({ stateStartedAt: FINISHED + 10 }), NOW, after).status, 'done')
+})
+
+test('a paired server\'s pane is acknowledged under web-terminal-<paneKey>', () => {
+  const remote: Acks = new Map([['web-terminal-' + PANE, FINISHED + 1]])
+  assert.equal(mapStatus(finished(), NOW, remote).status, 'idle')
+  assert.equal(ackedAt(remote, PANE), FINISHED + 1)
+  // the larger of the two keys counts
+  assert.equal(ackedAt(new Map([[PANE, 9], ['web-terminal-' + PANE, 4]]), PANE), 9)
+  assert.equal(ackedAt(new Map(), PANE), 0)
+})
+
+test('only a finished top-level agent can be unseen: a subagent, a pane-less or clock-less agent cannot', () => {
+  const never: Acks = new Map()
+  const sub = parseStatusRow({
+    worktreeId: 'r::/p',
+    sidebarStatus: 'active',
+    agents: [{ state: 'working', paneKey: PANE, stateStartedAt: FINISHED, subagents: [{ state: 'done', paneKey: PANE, stateStartedAt: FINISHED }] }]
+  })
+  if (!sub) throw new Error('row did not parse')
+  assert.equal(mapStatus({ ...sub.report, agents: sub.report.agents.filter((a) => !a.topLevel) }, NOW, never).status, 'idle')
+  assert.equal(mapStatus(finished({ paneKey: undefined }), NOW, never).status, 'idle')
+  assert.equal(mapStatus(finished({ stateStartedAt: undefined }), NOW, never).status, 'idle')
+})
+
+test('needs and working still beat an unseen done agent', () => {
+  const never: Acks = new Map()
+  const mixed = { ...finished(), agents: [...finished().agents, agent('working'), agent('blocked')] }
+  assert.equal(mapStatus(mixed, NOW, never).status, 'needs')
+  assert.equal(mapStatus({ ...mixed, agents: mixed.agents.filter((a) => a.state !== 'blocked') }, NOW, never).status, 'working')
+})
+
+test('without the acknowledgements, done falls back to a finished agent in an unread worktree', () => {
+  assert.equal(mapStatus(finished(), NOW, null).status, 'idle')
+  assert.equal(mapStatus({ ...finished(), unread: true }, NOW, null).status, 'done')
+  assert.equal(mapStatus({ ...finished(), unread: true }, NOW).status, 'done')
+})
+
+test('withStatus applies the acknowledgements to every worktree', () => {
+  const a = parseCliWorktree({ id: 'r::/p', repoId: 'r', path: '/p' })
+  const b = parseCliWorktree({ id: 'r::/q', repoId: 'r', path: '/q' })
+  if (!a || !b) throw new Error('fixture did not parse')
+  const reports = new Map([['r::/p', finished()], ['r::/q', finished()]])
+  const seen = withStatus([a, b], reports, NOW, new Map([[PANE, FINISHED + 1]]))
+  assert.deepEqual(seen.map((w) => w.status), ['idle', 'idle'])
+  const unseen = withStatus([a, b], reports, NOW, new Map())
+  assert.deepEqual(unseen.map((w) => w.status), ['done', 'done'])
+})
+
+test('the acknowledgement map is read defensively', () => {
+  assert.deepEqual([...(parseAcks('{"a":5,"web-terminal-b":7,"c":"x","d":-1,"e":null}') ?? [])], [['a', 5], ['web-terminal-b', 7]])
+  assert.deepEqual([...(parseAcks('{}') ?? [])], [])
+  for (const bad of ['', 'nope', '[1]', 'null', '7']) assert.equal(parseAcks(bad), null)
 })
 
 /** The `ps` row of p3-http on a paired server: a monitoring agent last heard from ~5 hours ago, roll-up `active`. */
@@ -169,9 +258,9 @@ test('a ps row is read defensively, subagents included', () => {
       unread: true,
       lastActivityAt: 99,
       agents: [
-        { state: 'working', since: 20, updatedAt: null, hostOwned: false },
-        { state: 'blocked', since: 30, updatedAt: null, hostOwned: false },
-        { state: 'done', since: 1, updatedAt: 2, hostOwned: false }
+        { state: 'working', since: 20, updatedAt: null, hostOwned: false, paneKey: null, startedAt: 10, topLevel: true },
+        { state: 'blocked', since: 30, updatedAt: null, hostOwned: false, paneKey: null, startedAt: null, topLevel: false },
+        { state: 'done', since: 1, updatedAt: 2, hostOwned: false, paneKey: null, startedAt: 1, topLevel: true }
       ]
     }
   })
