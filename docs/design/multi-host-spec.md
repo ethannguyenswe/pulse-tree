@@ -333,3 +333,19 @@ These override §3 and §9 where they differ.
    - New Child Worktree asks for a name, an agent (default `claude`) and an optional prompt, creates it
      with `orca worktree create --parent-worktree …`, then opens it in this window.
    - Both work on paired servers via `--environment`.
+
+## 11. Status chips replace the filter popover (2026-12-01)
+
+Overrides §6.5's popover, Filter button and "Showing … Clear" bar.
+
+- One row of four **status chips** directly under the toolbar, drawn exactly like the host row's
+  summary chips: glyph + count, **no text label** (the label goes in `title` and `aria-label`).
+  The `needs` chip keeps the amber pill. All four always show, in the order needs, working, done,
+  idle; a zero count is muted, so the chips never shift.
+- **Click** toggles that status. **Option/Alt+click** shows only that status. When any status is
+  hidden, an **All** chip appears at the end and restores every status. A hidden status's chip is
+  dimmed with a dashed outline; chips are toggle buttons with `aria-pressed`.
+- Counts are worktrees on **online** hosts (offline last-known status is not counted), whatever the
+  current filter.
+- Selection persists under `statusFilter`; filtering never changes the stored collapse state.
+- The "needs you" attention bar with Jump stays separate and unchanged.
