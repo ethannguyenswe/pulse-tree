@@ -1,121 +1,131 @@
 # Pulse Tree for Orca
 
-> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with one-click status chips and a "needs you" bar, a right-click worktree menu (New Child Worktree…, Delete…) and a left-panel alternative (a button hides Orca's own sidebar).
+> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). What this fork adds: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with one-click status chips and a "needs you" bar, a right-click worktree menu (New Child Worktree…, Delete…), and a left-panel alternative (a button hides Orca's own sidebar).
 
-把 Orca 的项目和工作区画成 VS Code 资源管理器那样的树：每一层缩进，竖线辅助线串起同一层级，上下级一眼分清。
+Your Orca hosts, projects and worktrees as a VS Code-style explorer tree, with indent guides that make every level easy to follow, and each worktree's agent status at a glance.
 
-Your Orca projects and workspaces as a VS Code-style explorer tree, with indent guides that make every level easy to follow.
+<img src="docs/screenshot.png" width="350" alt="Pulse Tree panel: a filter box and toolbar, four status chips with counts, then this machine and two paired servers online with per-status counts, and four SSH hosts offline">
 
-<img src="docs/screenshot.png" width="350" alt="Pulse Tree panel: ~/Desktop/esheep, then audio with seven repositories, each level joined by a vertical indent guide">
+## Features
 
-## 功能
+- **Hosts.** This machine, SSH targets and paired Orca servers each get a row showing whether the host is online or offline and a count for each agent status; this machine comes first and the rest are sorted by name. An offline host stays browsable: its worktrees show the status they had when the host was last reachable (muted, and never counted as "needs you").
+- **Folders.** Projects are grouped by the folder they live in, and a chain of single-child folders collapses into one row (`~/Desktop/esheep`), like VS Code's compact folders.
+- **Indent guides.** One vertical line per level; the guide of the level that holds the selected row is darker.
+- **Worktrees.** A project with a single worktree is one row you click to open, with its branch beside it. A project with several expands into child rows: the primary worktree first, child worktrees under their parent.
+- **Current worktree.** When you switch worktrees in Orca, the tree expands to it and highlights it.
+- **Agent status.** Every worktree has a status column with a different glyph shape per status, so colour is not the only cue: a filled dot is **needs you**, a spinning ring is **working**, a check mark is **done**, an empty circle is **idle**. A worktree takes the status of its most urgent agent session. As in Orca, only a session that is blocked or waiting for you counts as needs you; a failed or interrupted session does not. **Done** follows Orca's Agent Dashboard: a finished session stays done until you have viewed its pane in Orca (Orca's per-pane "seen" record), not merely until you have looked at the worktree. Viewing the session turns it idle.
+- **Needs you.** Only this status is amber, and the whole row is highlighted. A bar at the top counts the worktrees that need you; **Jump** takes you to the next one. Offline hosts are not counted.
+- **Status chips.** A row of four chips under the toolbar (needs you, working, done, idle) looks like the summary chips on a host row: a glyph and a count. The counts cover worktrees on online hosts and ignore the current filter; a zero is muted. **Click** a chip to show or hide that status. **Alt+click** (Option on macOS; Alt+Enter from the keyboard) shows only that status. While any status is hidden, an **All** chip appears at the end to show them all again; a hidden status is dimmed with a dashed outline. The row is hidden when agent status cannot be read. Status never expands or collapses the tree on its own.
+- **Open paired-server worktrees in this window.** Clicking a worktree on a paired server shows it here, wired to the agent session already running there (preferring one that is working or waiting for you, else the most recent; with no agent, the terminal that wrote last), like clicking it in Orca's own sidebar. See [Caveats](#caveats).
+- **Worktree menu.** Right-click a worktree row (or select it and press Shift+F10 or the menu key). The menu is drawn in Orca's own style: ↑↓ to choose, Enter to confirm, Esc to close and return focus to the row. Other rows (hosts, folders, projects with several worktrees) have no menu.
+  - **New Child Worktree…** asks for a name (required, same rules as Orca), an agent (defaults to `claude`; the list is what Orca has installed on that host, and you can start none) and an optional prompt. It creates the worktree with `orca worktree create --parent-worktree …` and opens it in this window. Not offered for folder projects.
+  - **Delete…** reads "Delete with Descendants…" when the worktree has children. It is greyed out for a primary worktree (or a folder project's root) with "Primary worktree — can't be deleted. Remove the project instead." and shows "Deleting…" while it runs. The confirmation copies Orca's own dialog: on this machine it first counts uncommitted changes with `git status` and warns you; if Git refuses (changes, a running agent session and so on) a **Force delete** button appears; with children you can delete them all, or tick "Detach and keep child workspaces" to delete only this worktree and make its children top-level. The branch is deleted only if it is merged, as in Orca.
+  - Both work on paired servers (the commands take `--environment`). Pulse Tree cannot see changes on a server, so Force delete appears only after Git refuses. Failures show as a notification with the command line's own words.
+- **Live updates.** Local and SSH hosts refresh from events (`agent.status.changed`, worktree created, removed or changed). After you view a session in Orca, a done worktree turns idle in about 1–3 seconds. Paired servers send no events, so the panel asks them again every 5 seconds while it is visible, and stops while hidden. An update replaces only what changed: scroll position, selection and collapse state stay put. A refresh button remains as a manual fallback.
+- **Expand/collapse.** One toolbar button toggles between expand all and collapse all. Collapse state is saved.
+- **Keyboard.** ↑↓ move, ← collapses or goes to the parent, → expands or enters the first child, Enter or Space opens, Home/End jump to the first or last row.
+- **Text filter.** Type in the box at the top: matches are shown together with their parent folders.
+- **Sidebar toggle.** The rightmost toolbar button shows or hides Orca's own left sidebar, so this tree can replace it.
+- **Unread dots.** Used only when agent status is unavailable: a small dot marks unread worktrees (or the collapsed parent that holds one), and "done" falls back to "an agent finished and the worktree is unread".
 
-- **按文件夹分组**：项目按所在目录归类，只有一个子目录的链条会合并成一行（`~/Desktop/esheep`），和 VS Code 的 compact folders 一样。
-- **缩进辅助线**：每一层一条竖线；选中行所在的那一层辅助线会加深。
-- **工作区层级**：一个项目只有一个工作区时，项目就是一行，点一下直接打开，分支名写在旁边；有多个工作区时展开成子行，主工作区排第一，子工作区挂在父工作区下面。
-- **当前工作区高亮**：在 Orca 里切换工作区后，树会自动展开并高亮它。
-- **主机**：本机、SSH 主机和已配对的 Orca 服务器（paired server）各占一行，显示在线/离线和各状态的数量汇总；本机排第一，其余按名称排序。离线的主机仍可浏览，工作区显示它离线前的最后已知状态（变灰，不计入「需要你处理」）。
-- **智能体状态**：每个工作区有一列状态符号，形状各不相同，不只靠颜色区分：实心点 = 需要你处理，转动的圆环 = 运行中，对勾 = 已完成，空心圆 = 空闲。一个工作区的状态取自它最紧急的智能体。「已完成」和 Orca 的 Agent Dashboard 一致：智能体跑完后一直保持已完成，直到你在 Orca 里看过它的会话窗格（Orca 的「已读」记录），不是看过这个工作区就算。
-- **需要你处理**：只有这个状态用琥珀色，整行高亮；顶部的提醒栏统计有多少个工作区需要你处理，点「跳转」直接定位到下一个。离线主机不计入。
-- **状态筛选**：工具栏下面一排四个状态标签（需要你处理 / 运行中 / 已完成 / 空闲），样式和主机行的汇总标签一样，只有符号和数量；数量只统计在线主机上的工作区，与当前筛选无关，为 0 时变灰。点一下显示或隐藏该状态，按住 Option/Alt 点（键盘上 Alt+Enter）只显示该状态；有状态被隐藏时，末尾出现「全部」恢复。被隐藏的标签变淡、带虚线框。读不到智能体状态时这一排不显示。除此之外，状态不会让树自动展开或折叠。
-- **实时更新**：本机和 SSH 主机靠事件（`agent.status.changed`、工作区的创建/删除/变化）即时刷新，你在 Orca 里看过某个会话后，「已完成」会很快（约 1–3 秒）变回空闲；已配对的服务器没有事件，面板可见时每 5 秒查询一次，隐藏时停止。更新只替换变化的部分，滚动位置、选中项和折叠状态都不动。
-- **展开/折叠**：工具栏一个按钮切换「全部展开」和「全部折叠」。
-- **未读标记**：只在拿不到智能体状态时才用——有未读的工作区（或折叠起来的父节点）右侧显示一个小圆点；读不到 Orca 的已读记录时，「已完成」退回为「智能体已完成且工作区未读」。
-- **键盘操作**：↑↓ 移动，← 折叠或跳到上级，→ 展开或进入第一个子项，Enter / 空格 打开，Home / End 跳到首尾。
-- **筛选**：在顶部输入框里输入文字，匹配项连同它们的上级目录都会显示出来。
-- **收起原侧边栏**：工具栏最右边的按钮可以显示或隐藏 Orca 自带的左侧边栏，用这棵树替代它。
-- **工作区菜单**：在工作区那一行上右键（或选中后按 Shift+F10 / 菜单键）打开，样式照 Orca 自己的右键菜单，↑↓ 选择、Enter 确认、Esc 关闭并把焦点还给这一行。其他行（主机、文件夹、有多个工作区的项目）没有菜单。
-  - **New Child Worktree…**：填名称（必填，规则和 Orca 一样）、选智能体（默认 `claude`，列表就是 Orca 在那台主机上装好的，也可以不启动）、可选的提示词；用 `orca worktree create --parent-worktree …` 建好后，立刻在本窗口打开。文件夹工作区不显示这一项。
-  - **Delete…**：有子工作区时写成「Delete with Descendants…」；主工作区（或文件夹项目的根）灰掉，提示「Primary worktree — can't be deleted. Remove the project instead.」；删除进行中显示「Deleting…」。确认框照搬 Orca 的删除对话框：本机的工作区会先用 `git status` 数出未提交的改动并提醒；Git 拒绝时（有改动、还有运行中的智能体会话等）出现「Force delete」；有子工作区时可以选「全部删除」，或勾选「Detach and keep child workspaces」只删它自己、让子工作区变成顶层。分支只在已合并时才一并删除，和 Orca 一样。
-  - 已配对的服务器上同样可用（命令带 `--environment`）；服务器上的改动 Pulse Tree 看不到，所以只在 Git 拒绝后才出现「Force delete」。失败时用通知显示命令行返回的原话。
-- 折叠状态会保存下来；新建或删除工作区后，树会自动刷新。
+The panel's own text is in English, or in Chinese when the system language is Chinese.
 
-## 安装
+## Install
 
-需要 Orca 1.4.248 或更高版本。
+Needs Orca 1.4.248 or later.
 
 ```sh
 orca plugin install ethannguyenswe/pulse-tree
 ```
 
-Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` 再执行一次。装好后，在右侧边栏的活动栏里点文件夹图标「Pulse Tree」。
+Orca lists the permissions the plugin asks for and a fingerprint. Run the command again with `--approve <fingerprint>` to accept them. Then click the folder icon "Pulse Tree" in the right sidebar's activity bar.
 
-## 权限说明
+## Permissions
 
-| 权限 | 用途 |
+| Permission | What it is used for |
 | --- | --- |
-| `trusted-worker` | worker 以只读方式读取 Orca 本机的界面状态：用系统的 `sqlite3 -readonly` 读 Orca 用户数据目录里当前配置档的 `profile-state.db`（只取 `ui.acknowledgedAgentsByPaneKey`，即你看过哪些智能体会话），并每秒查看该文件和 `-wal` 的修改时间来感知变化；绝不写入，也不加锁，读不到就退回「已完成 + 未读」。worker 还调用本机的 `orca` 命令行：`orca host list`（主机）、`orca repo list`、`orca worktree list`（项目和工作区）、`orca worktree ps`（智能体状态），对已配对的服务器加 `--environment <名称>`；打开服务器上的工作区时先用 `orca worktree ps` / `orca terminal list`（加 `--environment <名称>`）找到要显示的会话，再用 Orca 自带的运行时客户端（以 `ELECTRON_RUN_AS_NODE` 方式启动 Orca 可执行文件）调用本机的 `terminal.reveal`，失败时退回 `orca worktree activate --environment <名称>`；`orca status --environment` 判断服务器是否在线 |
-| `workspace:read` | 列出工作区，并接收工作区创建、删除、切换的事件 |
-| `agent:read` | 读取智能体状态，并接收 `agent.status.changed` 事件（「已读」记录不在插件 API 里，见上一行） |
-| `workspace:write` | 点击时打开工作区；显示或隐藏左侧边栏。菜单里新建、删除工作区由 worker 调用本机的 `orca worktree create` / `orca worktree rm` / `orca worktree set --no-parent`（已配对的服务器加 `--environment <名称>`），并用 `orca agent installed` 列出可选的智能体；确认删除前，对本机的工作区运行 `git -C <路径> status --porcelain`（只读）数出未提交的改动 |
-| `storage:own` | 保存哪些节点是折叠的、状态筛选 |
-| `notifications:show` | 打开、新建、删除工作区失败时弹出提示（附命令行返回的原话） |
+| `trusted-worker` | The worker runs outside the sandbox so it can do the following. **Read Orca's UI state, read-only:** it runs the system `sqlite3 -readonly` on the active profile's `profile-state.db` in Orca's user-data folder, takes only `ui.acknowledgedAgentsByPaneKey` (which agent sessions you have viewed), and checks the file's and its `-wal`'s modification time every second to notice changes. It never writes and never locks; if it cannot read the file, "done" falls back to "finished and unread". **Run the local `orca` CLI:** `orca host list` (hosts), `orca repo list` and `orca worktree list` (projects and worktrees), `orca worktree ps` (agent status), each with `--environment <name>` for a paired server; `orca status --environment` to tell whether a server is online. **Open a paired-server worktree:** it finds the session with `orca worktree ps` and `orca terminal list` (both with `--environment <name>`), then calls the local `terminal.reveal` through Orca's own runtime client (Orca's executable started with `ELECTRON_RUN_AS_NODE`); if that fails it falls back to `orca worktree activate --environment <name>`. |
+| `workspace:read` | List worktrees and receive worktree created, removed and switched events. |
+| `agent:read` | Read agent status and receive `agent.status.changed` events. (The "viewed" record is not in the plugin API; see the `trusted-worker` row.) |
+| `workspace:write` | Open a worktree when you click it; show or hide the left sidebar. The menu's New Child Worktree and Delete run `orca worktree create`, `orca worktree rm` and `orca worktree set --no-parent` (with `--environment <name>` on a paired server) and list the agents you can pick with `orca agent installed`. Before you confirm a delete of a worktree on this machine, it runs `git -C <path> status --porcelain` (read-only) to count uncommitted changes. |
+| `storage:own` | Remember which nodes are collapsed and the status chip selection. |
+| `notifications:show` | Show a notification when opening, creating or deleting a worktree fails, with the command line's own words. |
 
-如果找不到 `orca` 命令行，插件会退回到插件 API 的 `workspace.list`。这时树照样能显示，但看不到子工作区、未读标记、智能体状态和其他主机，面板底部会写明这一点。
+If the `orca` CLI cannot be found, the plugin falls back to the plugin API's `workspace.list`. The tree still shows, but without child worktrees, unread dots, agent status or other hosts, and the panel says so at the bottom.
 
-在已配对的服务器上点开一个工作区，会像点 Orca 自己的左侧边栏那样，在当前窗口里显示它，并接入服务器上正在运行的 agent 会话（优先选运行中或等待你的那个，否则选最近的一个；没有 agent 就选最近有输出的终端）。做法是 worker 调用本机 Orca 的 `terminal.reveal`（Orca 自带命令行在服务器没有确认时也这样调用），需要 macOS 应用包；这不是公开的 API，失败时会退回到让服务器在它自己的窗口里打开，并弹出提示。Orca 没有重新连接主机的命令，所以面板上没有「重新连接」按钮。
+## Caveats
 
-## 为什么放在右侧
+- **macOS-only internals.** Two things reach beyond the public plugin API and are macOS-only: opening a paired-server worktree in this window (the `terminal.reveal` route needs the macOS app bundle, `.app/Contents`, and relies on an internal client module of Orca, not a documented API) and reading the "viewed" record from `profile-state.db` with the system `sqlite3`. Both fail safely. If `terminal.reveal` fails, the server opens the worktree in its own window and a notification says so. If the database cannot be read, "done" falls back to "an agent finished and the worktree is unread". Everything else works on any platform Orca supports.
+- **No reconnect button.** Orca has no command to reconnect a host, so an offline host row has none.
+- **Tested on Orca 1.4.284** (host API 1.10). Internal paths can change between Orca releases; the first thing to re-check after an update is opening a paired-server worktree.
+- Create and delete on a paired server were not exercised end to end, since that would check out real repositories on someone else's machine; only commands with no side effects were run against one.
 
-Orca 的插件 API 不能改左侧边栏，插件面板只能放在右侧边栏里。所以这个插件在右边画一棵新树，再给一个按钮把原来的左侧边栏收起来。
+## Why it is on the right
 
-## 改 Orca 自带的左侧边栏（macOS，可选）
+Orca's plugin API cannot change the left sidebar; a plugin panel can only live in the right sidebar. So this plugin draws a new tree on the right and gives you a button that hides the original left sidebar.
 
-`native-sidebar/` 里有一个补丁，直接改 Orca 自带的左侧边栏，按 VS Code 资源管理器的方式排层级：
+## Patching Orca's own left sidebar (macOS, optional)
 
-- 每个子项都比父级往右缩进一格（18px，一个图标宽），工作区卡片也一样，同一个父级下的东西左边对齐。
-- 每个展开的组和项目，都从自己的图标下方拉一条竖线，连到它的最后一行。
-- 当前所在工作区的上级竖线会加深，一眼看出它属于哪个项目、哪个组。
+`native-sidebar/` holds a patch that changes Orca's own left sidebar to lay out levels the way the VS Code explorer does:
 
-| 原版 | 打补丁后 |
+- Every child sits one step (18px, one icon wide) to the right of its parent, worktree cards included, so everything under one parent lines up on the left.
+- Every expanded group and project gets a vertical line from under its icon down to its last row.
+- The guides above the current worktree are darker, so you can see at a glance which project and group it belongs to.
+
+| Before | After the patch |
 | --- | --- |
 | <img src="docs/native-sidebar-before.png" width="285" alt="Orca sidebar before: esheep's projects sit almost flush with it"> | <img src="docs/native-sidebar-after.png" width="285" alt="Orca sidebar after: every child one step right of its parent, guides under groups and projects, the active path darker"> |
 
 ```sh
-./native-sidebar/patch-orca.sh apply     # 打补丁，然后 Cmd+Q 退出 Orca 再打开
-./native-sidebar/patch-orca.sh status    # 看当前是否已打补丁
-./native-sidebar/patch-orca.sh restore   # 还原成原版
+./native-sidebar/patch-orca.sh apply     # patch, then quit Orca with Cmd+Q and reopen it
+./native-sidebar/patch-orca.sh status    # show whether Orca is currently patched
+./native-sidebar/patch-orca.sh restore   # put the original back
 ```
 
-它的做法：
+How it works:
 
-1. 下载已安装版本对应的 Orca 源码（`v<版本号>` 标签），打上 `sidebar-indent-guides.patch`，只构建界面部分（renderer）。
-2. 第一次打补丁时，把原来的 `app.asar` 和 renderer 目录备份到 `~/Library/Application Support/orca-sidebar-patch/backup/`。
-3. 换掉 `Orca.app` 里的 renderer 目录，再用 `asar-renderer.cjs` 改写 `app.asar` 里这一个目录的文件索引。其他文件一个字节都不动。
+1. It downloads the Orca source for the installed version (the `v<version>` tag), applies `sidebar-indent-guides.patch` and builds only the UI part (the renderer).
+2. The first time, it backs up the original `app.asar` and renderer folder to `~/Library/Application Support/orca-sidebar-patch/backup/`.
+3. It swaps the renderer folder inside `Orca.app`, then uses `asar-renderer.cjs` to rewrite the file index for that one folder in `app.asar`. No other file changes by a single byte.
 
-Orca 每次更新都会把补丁冲掉，重新运行一次 `apply` 就行。如果某个新版本改了侧边栏代码导致补丁打不上，脚本会直接报错退出，不会改动任何文件。
+Every Orca update overwrites the patch; run `apply` again. If a new version changes the sidebar code so the patch no longer applies, the script exits with an error and changes nothing.
 
-需要 git、Node 24 和 corepack（pnpm）。第一次运行要装依赖，大约 3–5 分钟。
+Needs git, Node 24 and corepack (pnpm). The first run installs dependencies and takes about 3–5 minutes.
 
-这个补丁也提交到了 Orca 官方仓库（stablyai/orca），合并以后就不用再打了。
+The same patch has also been submitted to Orca's own repository (stablyai/orca); once merged you will not need to apply it.
 
-## 开发
+## Development
 
 ```sh
-orca plugin dev watch .     # 把这个目录加载进 Orca，保存后自动重载
-orca plugin test .          # 树的构建、筛选、键盘导航、菜单规则和命令参数的单元测试
+orca plugin dev watch .     # load this folder into Orca; reloads on save
+orca plugin test .          # unit tests: tree building, filtering, keyboard navigation, menu rules, command arguments
 npx -p typescript@5 tsc -p . --noEmit
 orca plugin validate .
+orca plugin shot local.pulse-tree --width 360 --out docs/screenshot.png   # capture the panel as Orca draws it
 ```
 
-代码结构：
+Terms (Host, Worktree, Agent session, Agent status, Needs you, Done, …) are defined in [GLOSSARY.md](GLOSSARY.md). The design is in [docs/design/multi-host-spec.md](docs/design/multi-host-spec.md), with the data the design rests on in [docs/design/data-findings.md](docs/design/data-findings.md).
 
-| 文件 | 内容 |
+Code structure:
+
+| File | What it holds |
 | --- | --- |
-| `src/worker.ts` | worker 入口：`tree.load`、`tree.open`、`worktree.createChild`、`worktree.delete`、`sidebar.toggle` 等 |
-| `src/actions.ts` | 菜单要执行的命令：新建、删除、分离子工作区、数未提交的改动、列出智能体 |
-| `src/worktrees.ts` | 纯函数：菜单项规则、各命令的参数、名称校验、Git 拒绝删除时哪些能「Force delete」、解析命令行的结果和错误 |
-| `src/acks.ts` | 只读 Orca 的已读记录（`profile-state.db`）并监视它的变化 |
-| `src/source.ts` | 读取数据：优先用 `orca` 命令行（主机、工作区、智能体状态、已配对服务器的轮询和打开），失败时退回到 `workspace.list` |
-| `src/hosts.ts` | 纯函数：把工作区按主机分开，离线主机用最后已知数据 |
-| `src/parse.ts` | 校验命令行和宿主返回的 JSON（含智能体状态的归类） |
-| `src/types.ts`, `src/protocol.ts` | 共用类型，以及 worker 和面板之间的消息 |
-| `src/tree.ts` | 纯函数：把项目和工作区列表组装成目录树 |
-| `src/panel/rows.ts` | 纯函数：可见行、筛选、辅助线高亮、键盘导航 |
-| `src/panel/main.ts` | 面板入口：状态、事件、输入 |
-| `src/panel/view.ts`, `style.ts`, `icons.ts` | DOM 渲染、样式、图标（含状态符号） |
-| `src/panel/contextMenu.ts`, `dialogs.ts` | 工作区右键菜单，以及新建、删除两个对话框（焦点陷阱、键盘操作） |
-| `src/panel/i18n.ts` | 面板文字（英文和中文） |
+| `src/worker.ts` | Worker entry: `tree.load`, `tree.open`, `worktree.createChild`, `worktree.delete`, `sidebar.toggle` and the other handlers |
+| `src/source.ts` | Reading data: the `orca` CLI first (hosts, worktrees, agent status, polling and opening paired-server worktrees), falling back to `workspace.list` |
+| `src/acks.ts` | Reads Orca's "viewed" record from `profile-state.db` (read-only) and watches it for changes |
+| `src/actions.ts` | What the menu runs: create, delete, detach children, count uncommitted changes, list installed agents |
+| `src/worktrees.ts` | Pure functions: menu rules, arguments for each command, name validation, which Git refusals can be forced, parsing CLI results and errors |
+| `src/hosts.ts` | Pure functions: split worktrees by host, use last-known data for offline hosts |
+| `src/parse.ts` | Validates the JSON the CLI and the host return, and maps agent states to a status |
+| `src/tree.ts` | Pure functions: build the tree from projects and worktrees |
+| `src/types.ts`, `src/protocol.ts` | Shared types, and the messages between worker and panel |
+| `src/node-shims.d.ts` | Type declarations for the few Node modules the worker imports |
+| `src/panel/main.ts` | Panel entry: state, events, input |
+| `src/panel/rows.ts` | Pure functions: visible rows, filtering, status chip logic, Jump order, guide highlight, keyboard navigation |
+| `src/panel/view.ts`, `style.ts`, `icons.ts` | DOM rendering, styles, icons (including the status glyphs) |
+| `src/panel/contextMenu.ts`, `dialogs.ts` | The worktree right-click menu, and the New Child Worktree and Delete dialogs (focus trap, keyboard) |
+| `src/panel/i18n.ts` | The panel's text, in English and Chinese |
+| `src/*.test.ts`, `src/panel/rows.test.ts` | Unit tests for acks, parse, tree, worktrees and rows |
 
 ## License
 
