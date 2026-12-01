@@ -77,10 +77,10 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 
 | Status | Source |
 | --- | --- |
-| `needs` | any agent (or subagent) `blocked` / `waiting`; roll-up `permission`. Nothing else: Orca's Agent Dashboard buckets only `blocked`/`waiting` as `attention`, and its sidebar draws `failed` as a red dot and `interrupted` as a grey dot, not as attention |
-| `working` | any agent (or subagent) `working`; roll-up `working` |
+| `needs` | any live agent (or subagent) `blocked` / `waiting`; roll-up `permission`. Nothing else: Orca's Agent Dashboard buckets only `blocked`/`waiting` as `attention`, and its sidebar draws `failed` as a red dot and `interrupted` as a grey dot, not as attention |
+| `working` | any live agent (or subagent) `working`, a `monitoring` one included; roll-up `working` or `monitoring` |
 | `done` | an agent `done` and the worktree `unread` |
-| `idle` | everything else, including `failed`, `interrupted`, `unconfirmed`, `monitoring`, `active`, `inactive`, no agents, and a finished agent that is already read. An agent the user stopped with Esc is `state:"done"`, `interrupted:true`, `mainAgent.outcome:"cancellation"` and the worktree's roll-up stays `active`: it is `done` while unread, else `idle` |
+| `idle` | everything else, including `failed`, `interrupted`, `unconfirmed`, `monitoring`, `active`, `inactive`, no agents, an agent that is no longer live (below), and a finished agent that is already read. An agent the user stopped with Esc is `state:"done"`, `interrupted:true`, `mainAgent.outcome:"cancellation"` and the worktree's roll-up stays `active`: it is `done` while unread, else `idle` |
 
 ## Open, to verify live in a dev plugin
 
@@ -97,6 +97,13 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
   dot; `working`/`monitoring` a spinner; `done`/`active` green.
 - Agent Dashboard: a row's `bucket` is `attention` only for dot state `blocked`/`waiting`; `working` and
   `monitoring` are `working`; `done` is `done` while unseen, else `idle`.
+- **Liveness.** Only a live agent counts in the roll-up: not `done`, and either owned by a structured chat or
+  heard from within 30 minutes (`D = 18e5` ms, measured from its last evidence, `updatedAt` in `ps`). A
+  `working` agent (`workingMode:"monitoring"` too) quiet for longer leaves the worktree `active`; so does a
+  stale `blocked`. Seen live: `p3-http` and `p3-gateway` on 172.16.1.30 (`working`/`monitoring`, main agent
+  `done`, last heard 293 and 373 minutes ago) are `active` in Orca. A live monitoring agent is bucketed
+  `working` by the dashboard (`monitoring` → `working`). Pulse Tree applies the same 30-minute test; a
+  subagent takes its parent's clock; an agent with no `updatedAt` counts as live.
 - So Orca asks the user for attention only on `blocked`/`waiting`/`permission`. Pulse Tree mirrors that.
 
 ## Opening a paired-server worktree in this window (searched 2026-12-01, Orca 1.4.284, host API 1.10)

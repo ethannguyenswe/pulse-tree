@@ -188,6 +188,10 @@ export interface AgentReport {
   readonly state: string | null
   /** When it entered `state` (ms). */
   readonly since: number | null
+  /** When Orca last heard from it (ms); null when the answer does not say. A subagent takes its parent's. */
+  readonly updatedAt: number | null
+  /** Whether a structured chat owns it: Orca then never lets it go stale. */
+  readonly hostOwned: boolean
 }
 
 /** What `orca worktree ps` knows about one worktree. */
@@ -203,23 +207,30 @@ function time(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
 }
 
-function parseAgent(value: unknown): AgentReport | null {
+interface Freshness {
+  readonly updatedAt: number | null
+  readonly hostOwned: boolean
+}
+
+function parseAgent(value: unknown, inherited: Freshness | null): AgentReport | null {
   if (!isObject(value)) return null
   const state = str(value.state)
   // The main agent's own clock is the time the agent entered its state; the top-level one can be older.
   const main = isObject(value.mainAgent) ? value.mainAgent : null
   const since =
     (main && main.state === state ? time(main.stateStartedAt) : null) ?? time(value.stateStartedAt) ?? time(value.updatedAt)
-  return { state, since }
+  // A subagent row carries no clock of its own: it is as fresh as the agent that runs it.
+  const fresh = inherited ?? { updatedAt: time(value.updatedAt), hostOwned: bool(value.structuredHostOwned) }
+  return { state, since, updatedAt: fresh.updatedAt, hostOwned: fresh.hostOwned }
 }
 
 /** The agents of a `ps` row, subagents included; entries that are not objects are dropped. */
-function parseAgents(value: unknown): AgentReport[] {
+function parseAgents(value: unknown, parent: Freshness | null = null): AgentReport[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((entry) => {
-    const agent = parseAgent(entry)
+    const agent = parseAgent(entry, parent)
     if (!agent) return []
-    const subagents = isObject(entry) ? parseAgents(entry.subagents) : []
+    const subagents = isObject(entry) ? parseAgents(entry.subagents, agent) : []
     return [agent, ...subagents]
   })
 }
@@ -240,6 +251,20 @@ export function parseStatusRow(value: unknown): { id: string; report: StatusRepo
   }
 }
 
+/** How long after its last word Orca still counts a running agent (`D = 30 min` in its main process). */
+const LIVE_MS = 30 * 60_000
+
+/**
+ * Orca's own test for an agent that counts in a worktree's roll-up: not `done`, and either owned by a
+ * structured chat or heard from within the last 30 minutes. A `working` agent (monitoring included) that has
+ * gone quiet for longer leaves the worktree `active`, as does a stale `blocked` one. An agent whose answer has
+ * no timestamp cannot be shown to be stale, so it counts.
+ */
+function isLive(agent: AgentReport, now: number): boolean {
+  if (agent.state === 'done') return false
+  return agent.hostOwned || agent.updatedAt === null || now - agent.updatedAt <= LIVE_MS
+}
+
 /**
  * What Orca itself treats as waiting for the user: an agent `blocked` or `waiting` (its Agent Dashboard's
  * `attention` bucket) and the roll-up `permission` those produce. `failed` and `interrupted` are drawn by its
@@ -248,10 +273,10 @@ export function parseStatusRow(value: unknown): { id: string; report: StatusRepo
  */
 const NEEDS_STATES = new Set(['blocked', 'waiting', 'permission'])
 
-function needsYou(report: StatusReport): boolean {
+function needsYou(report: StatusReport, live: readonly AgentReport[]): boolean {
   return (
     (report.rollup !== null && NEEDS_STATES.has(report.rollup)) ||
-    report.agents.some((agent) => agent.state !== null && NEEDS_STATES.has(agent.state))
+    live.some((agent) => agent.state !== null && NEEDS_STATES.has(agent.state))
   )
 }
 
@@ -265,27 +290,33 @@ function earliest(times: readonly (number | null)[]): number | null {
  * `done` also needs the worktree to be unread: looking at it turns it idle. `since` is when the winning
  * agents entered that state, so the age shows how long a worktree has waited; an idle one falls back to its last activity.
  */
-export function mapStatus(report: StatusReport): { status: WorktreeStatus; since: number | null } {
-  const inState = (match: (agent: AgentReport) => boolean): number | null => earliest(report.agents.filter(match).map((a) => a.since))
-  if (needsYou(report)) {
+export function mapStatus(report: StatusReport, now: number = Date.now()): { status: WorktreeStatus; since: number | null } {
+  const live = report.agents.filter((agent) => isLive(agent, now))
+  const inState = (match: (agent: AgentReport) => boolean): number | null => earliest(live.filter(match).map((a) => a.since))
+  if (needsYou(report, live)) {
     const since = inState((agent) => agent.state !== null && NEEDS_STATES.has(agent.state))
     return { status: 'needs', since: since ?? report.lastActivityAt }
   }
-  if (report.rollup === 'working' || report.agents.some((agent) => agent.state === 'working')) {
+  // Orca's dashboard files a live `monitoring` agent (`workingMode`) under working too.
+  if (report.rollup === 'working' || report.rollup === 'monitoring' || live.some((agent) => agent.state === 'working')) {
     return { status: 'working', since: inState((agent) => agent.state === 'working') ?? report.lastActivityAt }
   }
   if (report.unread && report.agents.some((agent) => agent.state === 'done')) {
-    return { status: 'done', since: inState((agent) => agent.state === 'done') ?? report.lastActivityAt }
+    return { status: 'done', since: earliest(report.agents.filter((agent) => agent.state === 'done').map((agent) => agent.since)) ?? report.lastActivityAt }
   }
   const latest = Math.max(0, ...report.agents.map((agent) => agent.since ?? 0))
   return { status: 'idle', since: latest > 0 ? latest : report.lastActivityAt }
 }
 
 /** The worktrees with the status `orca worktree ps` reports; one without a row there is idle. */
-export function withStatus(worktrees: readonly WorktreeInfo[], reports: ReadonlyMap<string, StatusReport>): WorktreeInfo[] {
+export function withStatus(
+  worktrees: readonly WorktreeInfo[],
+  reports: ReadonlyMap<string, StatusReport>,
+  now: number = Date.now()
+): WorktreeInfo[] {
   return worktrees.map((worktree) => {
     const report = reports.get(worktree.id)
-    const { status, since } = report ? mapStatus(report) : { status: 'idle' as const, since: null }
+    const { status, since } = report ? mapStatus(report, now) : { status: 'idle' as const, since: null }
     return { ...worktree, status, statusSince: since }
   })
 }

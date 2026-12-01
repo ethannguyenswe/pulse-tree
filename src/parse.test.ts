@@ -4,7 +4,7 @@ import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRo
 const NOW = 1_800_000_000_000
 
 function agent(state: string | null, since: number | null = NOW - 60_000): AgentReport {
-  return { state, since }
+  return { state, since, updatedAt: null, hostOwned: false }
 }
 
 function report(agents: AgentReport[], fields: Partial<StatusReport> = {}): StatusReport {
@@ -65,12 +65,65 @@ test('done needs the worktree to be unread: reading it turns it idle', () => {
   assert.equal(mapStatus(report([agent('done')], { unread: false })).status, 'idle')
 })
 
-test('a working roll-up counts even when no agent row says so', () => {
+test('a working or monitoring roll-up counts even when no agent row says so', () => {
   assert.equal(mapStatus(report([], { rollup: 'working' })).status, 'working')
+  assert.equal(mapStatus(report([], { rollup: 'monitoring' })).status, 'working')
 })
 
-test('unconfirmed, monitoring, active, inactive and no agents are all idle', () => {
-  for (const rollup of ['unconfirmed', 'monitoring', 'active', 'inactive']) {
+/** The `ps` row of p3-http on a paired server: a monitoring agent last heard from ~5 hours ago, roll-up `active`. */
+function monitoringRow(updatedAt: number, extra: Record<string, unknown> = {}): StatusReport {
+  const row = parseStatusRow({
+    worktreeId: 'r::/p3-http',
+    status: 'active',
+    sidebarStatus: 'active',
+    unread: false,
+    lastActivityAt: 1796085078169,
+    agents: [
+      {
+        state: 'working',
+        workingMode: 'monitoring',
+        stateStartedAt: 1796065694251,
+        updatedAt,
+        interrupted: false,
+        hasLivePty: true,
+        programStatus: { state: 'done', observedAt: 1796074403136 },
+        mainAgent: { state: 'done', stateStartedAt: 1796074402686 },
+        ...extra
+      }
+    ]
+  })
+  if (!row) throw new Error('row did not parse')
+  return row.report
+}
+
+test('a monitoring agent that Orca has not heard from for over 30 minutes leaves the worktree idle, as Orca shows it active', () => {
+  const updatedAt = 1796077671989
+  const stale = mapStatus(monitoringRow(updatedAt), updatedAt + 293 * 60_000)
+  assert.equal(stale.status, 'idle')
+  assert.equal(mapStatus(monitoringRow(updatedAt), updatedAt + 31 * 60_000).status, 'idle')
+})
+
+test('a live monitoring agent is working, as Orca\'s dashboard files it', () => {
+  const updatedAt = 1796077671989
+  assert.deepEqual(mapStatus(monitoringRow(updatedAt), updatedAt + 29 * 60_000), { status: 'working', since: 1796065694251 })
+  // A structured chat owns the agent, so it never goes stale.
+  assert.equal(mapStatus(monitoringRow(updatedAt, { structuredHostOwned: true }), updatedAt + 293 * 60_000).status, 'working')
+})
+
+test('a stale blocked agent is not needs you, and a subagent is as fresh as its parent', () => {
+  const stale = { ...agent('blocked'), updatedAt: NOW - 40 * 60_000 }
+  assert.equal(mapStatus(report([stale]), NOW).status, 'idle')
+  assert.equal(mapStatus(report([{ ...stale, updatedAt: NOW - 5 * 60_000 }]), NOW).status, 'needs')
+  const parsed = parseStatusRow({
+    worktreeId: 'r::/p',
+    agents: [{ state: 'working', updatedAt: NOW - 40 * 60_000, subagents: [{ state: 'blocked', stateStartedAt: 1 }] }]
+  })
+  if (!parsed) throw new Error('row did not parse')
+  assert.equal(mapStatus(parsed.report, NOW).status, 'idle')
+})
+
+test('unconfirmed, active, inactive and no agents are all idle', () => {
+  for (const rollup of ['unconfirmed', 'active', 'inactive']) {
     assert.equal(mapStatus(report([], { rollup, unread: true })).status, 'idle')
   }
   assert.equal(mapStatus(report([agent('unconfirmed')], { unread: true })).status, 'idle')
@@ -116,9 +169,9 @@ test('a ps row is read defensively, subagents included', () => {
       unread: true,
       lastActivityAt: 99,
       agents: [
-        { state: 'working', since: 20 },
-        { state: 'blocked', since: 30 },
-        { state: 'done', since: 1 }
+        { state: 'working', since: 20, updatedAt: null, hostOwned: false },
+        { state: 'blocked', since: 30, updatedAt: null, hostOwned: false },
+        { state: 'done', since: 1, updatedAt: 2, hostOwned: false }
       ]
     }
   })
