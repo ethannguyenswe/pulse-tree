@@ -308,3 +308,28 @@ These settle §8 and override earlier sections where they differ.
    and README (EN + ZH, permissions table gains `agent:read`). One commit each, sequential.
 10. **Verification:** besides §7's checks, load the plugin with `orca plugin dev watch .` in the
     running Orca (approving its permissions) and check the panel against the prototype.
+
+## 10. Decisions (2026-12-01, second review)
+
+These override §3 and §9 where they differ.
+
+1. **Done matches Orca's Agent Dashboard.** A done Agent session stays Done until the user has viewed
+   that session's pane (Orca's per-pane acknowledgement), not until the worktree is read. Orca does not
+   expose the acknowledgement through the CLI or plugin API, so the worker reads it **read-only** from
+   Orca's `profile-state.db` (`ui.acknowledgedAgentsByPaneKey`; paired-server panes under
+   `web-terminal-<paneKey>`). If that read fails, fall back to the previous rule (done + unread).
+   Opening a worktree from Pulse Tree reveals the session's pane, so Orca acknowledges it as usual.
+   Draft an upstream request for Orca to expose this in `orca worktree ps` (do not file it).
+2. **Background colours are removed entirely**: the colour menu, stored colours, inherited tints and
+   their storage key. Old stored colours are deleted once.
+3. **Right-click menu** on a worktree row only, drawn by Pulse Tree in Orca's style (Orca's own popup
+   cannot be opened by a plugin): **New Child Worktree…** and **Delete…**. Other rows have no menu.
+   Shift+F10 / the context-menu key open it too.
+   - Delete on the primary worktree is disabled with "Primary worktree — can't be deleted. Remove the
+     project instead."
+   - Delete confirmation copies Orca's dialog: warns about uncommitted changes, offers Force delete when
+     Git refuses, and for a worktree with children asks to delete them too or detach and keep them.
+     Branches are deleted only when merged, as Orca does.
+   - New Child Worktree asks for a name, an agent (default `claude`) and an optional prompt, creates it
+     with `orca worktree create --parent-worktree …`, then opens it in this window.
+   - Both work on paired servers via `--environment`.
