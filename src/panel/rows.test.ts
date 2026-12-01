@@ -3,6 +3,7 @@ import type { TreeNode, WorktreeStatus } from '../types'
 import {
   activeGuideKey,
   anyExpanded,
+  chipCounts,
   containerKeys,
   focusedWorkspaceId,
   formatAge,
@@ -15,6 +16,7 @@ import {
   parseStatusFilter,
   pathTo,
   planJump,
+  pressStatus,
   rollup,
   selectedStatuses,
   statusCounts,
@@ -221,6 +223,14 @@ test('the last selected status cannot be switched off', () => {
   assert.deepEqual([...toggleStatus(only('needs'), 'needs')], ['needs'])
 })
 
+test('pressing a chip flips its status, and Option/Alt shows only that one', () => {
+  assert.deepEqual([...pressStatus(all, 'done', false)].sort(), ['idle', 'needs', 'working'])
+  assert.deepEqual([...pressStatus(only('needs'), 'done', false)].sort(), ['done', 'needs'])
+  assert.deepEqual([...pressStatus(all, 'working', true)], ['working'])
+  assert.deepEqual([...pressStatus(only('needs', 'done'), 'idle', true)], ['idle'])
+  assert.deepEqual([...pressStatus(only('needs'), 'needs', false)], ['needs'], 'the last status stays on')
+})
+
 test('the stored filter is read defensively and listed in a fixed order', () => {
   assert.deepEqual(selectedStatuses(parseStatusFilter(['working', 'needs', 'bogus'])), ['needs', 'working'])
   assert.deepEqual(selectedStatuses(parseStatusFilter(undefined)), ['needs', 'working', 'done', 'idle'])
@@ -331,6 +341,18 @@ test('the attention bar counts online hosts only, and Jump goes to an online hos
   const plan = planJump(mixed, null, new Set(['host:env']), new Set<WorktreeStatus>(['needs', 'working', 'done', 'idle']), '')
   assert.equal(plan?.key, 'host:env/b')
   assert.equal(plan?.collapsed.has('host:env'), false, 'Jump opens the host that holds the row')
+})
+
+test('chip counts cover online hosts only, whatever is collapsed, and never the filter', () => {
+  const mixed = [
+    hostNode('gone', [leaf('host:gone/x', 'gone', 'needs'), leaf('host:gone/y', 'gone', 'done')], { online: false }),
+    hostNode('here', [node('host:here/dir', [leaf('host:here/a', 'here', 'needs'), leaf('host:here/b', 'here', 'idle')]), leaf('host:here/c', 'here', 'needs')]),
+    hostNode('empty', [])
+  ]
+  assert.deepEqual(chipCounts(mixed), { needs: 2, working: 0, done: 0, idle: 1 })
+  assert.deepEqual(chipCounts([]), { needs: 0, working: 0, done: 0, idle: 0 })
+  // Hosts with no status at all (the no-status fallback) count nothing.
+  assert.deepEqual(chipCounts([hostNode('plain', [node('host:plain/p')])]), { needs: 0, working: 0, done: 0, idle: 0 })
 })
 
 test('the focused workspace is never a paired server’s worktree, so the same name there is no clash', () => {

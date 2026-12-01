@@ -60,16 +60,13 @@ const EN = {
   creating: 'Creating…',
   createFailed: 'Could not create the worktree',
   statusFilter: 'Show worktrees by status',
-  popoverTitle: 'Show worktrees',
   statusNeeds: 'Needs you',
   statusWorking: 'Working',
   statusDone: 'Done',
   statusIdle: 'Idle',
   needsYouShort: 'needs you',
-  only: 'Only',
-  showAll: 'Show all',
-  showing: (list: string) => `Showing ${list}`,
-  clear: 'Clear',
+  statusAll: 'All',
+  showAll: 'Show all statuses',
   attention: (n: number, hosts: number) =>
     `${n} ${n === 1 ? 'worktree needs' : 'worktrees need'} you · ${hosts} ${hosts === 1 ? 'host' : 'hosts'}`,
   jump: 'Jump',
@@ -80,7 +77,7 @@ const EN = {
   openedRemote: (host: string, name: string) =>
     `${name} could not be shown in this window, so ${host} opened it in its own Orca window.`,
   noWorktreesMatch: 'No worktrees match',
-  noStatusSource: 'Agent status is unavailable, so the status filter is hidden.',
+  noStatusSource: 'Agent status is unavailable, so the status chips are hidden.',
   hostLocal: 'this computer'
 }
 
@@ -144,16 +141,13 @@ const ZH: Strings = {
   creating: '正在创建…',
   createFailed: '创建工作区失败',
   statusFilter: '按状态显示工作区',
-  popoverTitle: '显示工作区',
   statusNeeds: '需要你处理',
   statusWorking: '运行中',
   statusDone: '已完成',
   statusIdle: '空闲',
   needsYouShort: '待处理',
-  only: '仅此项',
-  showAll: '显示全部',
-  showing: (list) => `正在显示：${list}`,
-  clear: '清除',
+  statusAll: '全部',
+  showAll: '显示全部状态',
   attention: (n, hosts) => `${n} 个工作区需要你处理 · ${hosts} 台主机`,
   jump: '跳转',
   offline: (ago) => `离线 · ${ago}`,
@@ -162,8 +156,13 @@ const ZH: Strings = {
   hostOffline: (host, name) => `${host} 已离线，无法打开 ${name}。`,
   openedRemote: (host, name) => `${name} 无法在本窗口显示，已由 ${host} 在它自己的 Orca 窗口中打开。`,
   noWorktreesMatch: '没有匹配的工作区',
-  noStatusSource: '读取不到 agent 状态，已隐藏状态筛选。',
+  noStatusSource: '读取不到 agent 状态，已隐藏状态标签。',
   hostLocal: '本机'
+}
+
+/** The name and count a status chip announces, e.g. "Needs you: 3". */
+export function chipLabel(t: Strings, status: WorktreeStatus, count: number): string {
+  return `${statusName(t, status)}: ${count}`
 }
 
 /** The localized name of a status. */

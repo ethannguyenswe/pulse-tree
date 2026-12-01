@@ -99,21 +99,8 @@ body {
 }
 .tool:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .tool:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: -2px; }
-.tool { position: relative; }
-.tool[hidden], .attention[hidden], .showing[hidden], .popover[hidden] { display: none; }
+.attention[hidden], .chiprow[hidden], .chip[hidden] { display: none; }
 .tool svg { width: 16px; height: 16px; }
-.tool .badge {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--orca-primary);
-  box-shadow: 0 0 0 1.5px var(--orca-background);
-}
-.tool .badge[hidden] { display: none; }
-.tool[aria-expanded='true'] { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .tool.is-spinning svg { animation: spin 700ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -279,6 +266,26 @@ body {
 }
 .chip.needs { padding: 0 6px; background: var(--st-needs-strong); color: var(--st-needs-text); font-weight: 700; }
 .row.current .chip:not(.needs) { color: inherit; }
+/* The chip row under the toolbar: the same chips as a host row's, as toggle buttons. A 1px border keeps the
+   size of the host chips (16px high, same padding in all) and is where the hidden state draws its dashes. */
+.chiprow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 8px 6px; }
+.chip-btn {
+  border: 1px solid transparent;
+  padding: 0 3px;
+  background: transparent;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.chip-btn.needs { padding: 0 5px; background: var(--st-needs-strong); }
+.chip-btn:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.chip-btn.needs:hover { background: var(--st-needs-strong); filter: brightness(0.95); color: var(--st-needs-text); }
+.chip-btn:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.chip-btn.zero { opacity: 0.55; }
+.chip-btn.needs.zero { background: transparent; color: var(--orca-muted-foreground); font-weight: 400; }
+.chip-btn.hidden-status { opacity: 0.5; border-style: dashed; border-color: var(--orca-muted-foreground); background: transparent; }
+.chip-btn.needs.hidden-status { color: var(--orca-muted-foreground); }
+.chip-btn.all { padding: 0 6px; color: var(--orca-foreground); border-style: solid; border-color: var(--orca-border); }
 @media (prefers-reduced-motion: reduce) {
   .status .g-needs::after, .g-working svg { animation: none; }
 }
@@ -295,54 +302,21 @@ body {
   font-weight: 600;
 }
 .attention .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attention button, .showing button, .popover .only, .popover .show-all {
+.attention button {
   height: 20px;
   padding: 0 8px;
   border: 0;
   border-radius: 4px;
-  background: transparent;
+  background: var(--st-needs-strong);
   color: inherit;
   font: inherit;
   font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
-.attention button { background: var(--st-needs-strong); font-weight: 700; font-variant-numeric: tabular-nums; }
-.attention button:hover, .showing button:hover, .popover .only:hover, .popover .show-all:hover {
-  background: var(--orca-accent);
-  color: var(--orca-accent-foreground);
-}
-.attention button:focus-visible, .showing button:focus-visible, .popover button:focus-visible,
-.popover input:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
-.showing {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 8px 4px;
-  padding: 0 0 0 2px;
-  font-size: 12px;
-  color: var(--orca-muted-foreground);
-}
-.showing .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.showing button { color: var(--orca-foreground); text-decoration: underline; }
-.popover {
-  position: fixed;
-  z-index: 10;
-  width: 236px;
-  padding: 6px;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius, 6px);
-  background: var(--orca-popover, var(--orca-background));
-  color: var(--orca-popover-foreground, var(--orca-foreground));
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
-}
-.popover .title { padding: 2px 6px 6px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); }
-.popover .option { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 4px 0 6px; border-radius: 4px; }
-.popover .option:hover { background: var(--orca-accent); }
-.popover .option label { flex: 1; display: flex; align-items: center; gap: 8px; height: 100%; cursor: pointer; min-width: 0; }
-.popover .option input { margin: 0; accent-color: var(--orca-primary); }
-.popover .count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--orca-muted-foreground); font-size: 12px; }
-.popover .only { color: var(--orca-muted-foreground); }
-.popover .show-all { display: block; width: 100%; height: 24px; margin-top: 4px; border-top: 1px solid var(--orca-border); border-radius: 0 0 4px 4px; }
+.attention button:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.attention button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .dot {
   flex: none;
   width: 6px;

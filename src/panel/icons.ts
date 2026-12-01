@@ -17,8 +17,6 @@ const PATHS = {
   // The expand/collapse toggle shows the action it will do: chevrons pointing in collapse, out expand.
   collapseAll: ['M5 3l3 3 3-3', 'M5 13l3-3 3 3'],
   expandAll: ['M5 6l3-3 3 3', 'M5 10l3 3 3-3'],
-  // Three lines getting shorter: the status filter.
-  filter: ['M2 4h12', 'M4 8h8', 'M6 12h4'],
   sidebar: ['M2 3h12v10H2z', 'M6 3v10'],
   // The worktree menu: a branch with a plus (New Child Worktree), a bin (Delete).
   branchPlus: ['M4.5 2.5v8', 'M4.5 13.5a1.2 1.2 0 1 0 0 .01', 'M4.5 2.5a1.2 1.2 0 1 0 0 .01', 'M11 4.5a1.2 1.2 0 1 0 0 .01', 'M11 5.7c0 3-6.5 2-6.5 4.8', 'M12.5 10.5v4', 'M10.5 12.5h4'],

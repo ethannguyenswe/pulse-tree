@@ -3,7 +3,7 @@
 // A redraw reuses the element of every row whose content did not change, so a status update leaves
 // scroll, focus, other rows and their animations alone instead of rebuilding the list.
 import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
-import { statusName, type Strings } from './i18n'
+import { chipLabel, statusName, type Strings } from './i18n'
 import { icon, kindIcon, statusGlyph } from './icons'
 import { formatAge, rollup, statusCounts, type Row } from './rows'
 import { BASE_PADDING, INDENT, guideOffset } from './style'
@@ -35,16 +35,36 @@ function guides(row: Row, activeKey: string | null): HTMLElement[] {
   })
 }
 
-function chip(status: WorktreeStatus, count: number, t: Strings): HTMLElement {
-  const el = element('span', `chip ${status}`)
-  const label = `${statusName(t, status)}: ${count}`
-  el.title = label
-  el.setAttribute('role', 'img')
-  el.setAttribute('aria-label', label)
+function buildChip(el: HTMLElement, status: WorktreeStatus, count: number, t: Strings): HTMLElement {
   const number = element('span', 'n')
   number.textContent = String(count)
   el.append(statusGlyph(status), number)
+  setChipCount(el, status, count, t)
   return el
+}
+
+/** A status chip, glyph and count: a plain mark on a host or folder row. */
+function chip(status: WorktreeStatus, count: number, t: Strings): HTMLElement {
+  const el = buildChip(element('span', `chip ${status}`), status, count, t)
+  el.setAttribute('role', 'img')
+  return el
+}
+
+/** The same chip as a toggle button, for the chip row under the toolbar. */
+export function chipButton(status: WorktreeStatus, count: number, t: Strings): HTMLButtonElement {
+  const el = element('button', `chip chip-btn ${status}`)
+  el.type = 'button'
+  buildChip(el, status, count, t)
+  return el
+}
+
+/** Updates a chip's count in place, in its text, its tooltip and its accessible name. */
+export function setChipCount(el: HTMLElement, status: WorktreeStatus, count: number, t: Strings): void {
+  const label = chipLabel(t, status, count)
+  el.title = label
+  el.setAttribute('aria-label', label)
+  const number = el.querySelector('.n')
+  if (number && number.textContent !== String(count)) number.textContent = String(count)
 }
 
 /** The right edge of a worktree row: "needs you" or the age, then the glyph. */
@@ -91,7 +111,7 @@ function summaryChips(node: TreeNode, t: Strings): HTMLElement | null {
 
 function hostAriaLabel(node: TreeNode, hasStatus: boolean, t: Strings): string {
   const counts = statusCounts(node.children)
-  const parts = hasStatus ? STATUSES.filter((status) => counts[status] > 0).map((status) => `${statusName(t, status)}: ${counts[status]}`) : []
+  const parts = hasStatus ? STATUSES.filter((status) => counts[status] > 0).map((status) => chipLabel(t, status, counts[status])) : []
   return [node.label, node.online === false ? t.hostOfflineWord : t.hostOnline, ...parts].join(', ')
 }
 

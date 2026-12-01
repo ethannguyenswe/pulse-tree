@@ -240,6 +240,14 @@ export function statusCounts(nodes: readonly TreeNode[]): StatusCounts {
   return counts
 }
 
+/**
+ * The counts on the status chips: worktrees on online hosts only (an offline host's last-known status is
+ * never counted), whatever is collapsed, and whatever the status and text filters hide.
+ */
+export function chipCounts(nodes: readonly TreeNode[]): StatusCounts {
+  return statusCounts(onlineHosts(nodes))
+}
+
 /** What a collapsed folder or project shows for the worktrees below it: only `needs` and `working`. */
 export function rollup(node: TreeNode): { readonly needs: number; readonly working: number } {
   const { needs, working } = statusCounts(node.children)
@@ -259,7 +267,12 @@ export function parseStatusFilter(stored: unknown): ReadonlySet<WorktreeStatus> 
   return new Set(valid.length > 0 ? valid : STATUSES)
 }
 
-/** The selected statuses in a fixed order, for storage and for the "Showing ..." line. */
+/** What pressing a status chip leaves selected: with Option/Alt only that status, otherwise it is flipped. */
+export function pressStatus(selected: ReadonlySet<WorktreeStatus>, status: WorktreeStatus, only: boolean): ReadonlySet<WorktreeStatus> {
+  return only ? new Set([status]) : toggleStatus(selected, status)
+}
+
+/** The selected statuses in a fixed order, for storage. */
 export function selectedStatuses(selected: ReadonlySet<WorktreeStatus>): WorktreeStatus[] {
   return STATUSES.filter((status) => selected.has(status))
 }

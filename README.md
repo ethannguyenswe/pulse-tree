@@ -1,6 +1,6 @@
 # Pulse Tree for Orca
 
-> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with a status filter and a "needs you" bar, a right-click worktree menu (New Child Worktree…, Delete…) and a left-panel alternative (a button hides Orca's own sidebar).
+> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with one-click status chips and a "needs you" bar, a right-click worktree menu (New Child Worktree…, Delete…) and a left-panel alternative (a button hides Orca's own sidebar).
 
 把 Orca 的项目和工作区画成 VS Code 资源管理器那样的树：每一层缩进，竖线辅助线串起同一层级，上下级一眼分清。
 
@@ -17,7 +17,7 @@ Your Orca projects and workspaces as a VS Code-style explorer tree, with indent 
 - **主机**：本机、SSH 主机和已配对的 Orca 服务器（paired server）各占一行，显示在线/离线和各状态的数量汇总；本机排第一，其余按名称排序。离线的主机仍可浏览，工作区显示它离线前的最后已知状态（变灰，不计入「需要你处理」）。
 - **智能体状态**：每个工作区有一列状态符号，形状各不相同，不只靠颜色区分：实心点 = 需要你处理，转动的圆环 = 运行中，对勾 = 已完成，空心圆 = 空闲。一个工作区的状态取自它最紧急的智能体。「已完成」和 Orca 的 Agent Dashboard 一致：智能体跑完后一直保持已完成，直到你在 Orca 里看过它的会话窗格（Orca 的「已读」记录），不是看过这个工作区就算。
 - **需要你处理**：只有这个状态用琥珀色，整行高亮；顶部的提醒栏统计有多少个工作区需要你处理，点「跳转」直接定位到下一个。离线主机不计入。
-- **状态筛选**：工具栏的筛选按钮按状态显示工作区（需要你处理 / 运行中 / 已完成 / 空闲），也可以「仅此项」。除此之外，状态不会让树自动展开或折叠。
+- **状态筛选**：工具栏下面一排四个状态标签（需要你处理 / 运行中 / 已完成 / 空闲），样式和主机行的汇总标签一样，只有符号和数量；数量只统计在线主机上的工作区，与当前筛选无关，为 0 时变灰。点一下显示或隐藏该状态，按住 Option/Alt 点（键盘上 Alt+Enter）只显示该状态；有状态被隐藏时，末尾出现「全部」恢复。被隐藏的标签变淡、带虚线框。读不到智能体状态时这一排不显示。除此之外，状态不会让树自动展开或折叠。
 - **实时更新**：本机和 SSH 主机靠事件（`agent.status.changed`、工作区的创建/删除/变化）即时刷新，你在 Orca 里看过某个会话后，「已完成」会很快（约 1–3 秒）变回空闲；已配对的服务器没有事件，面板可见时每 5 秒查询一次，隐藏时停止。更新只替换变化的部分，滚动位置、选中项和折叠状态都不动。
 - **展开/折叠**：工具栏一个按钮切换「全部展开」和「全部折叠」。
 - **未读标记**：只在拿不到智能体状态时才用——有未读的工作区（或折叠起来的父节点）右侧显示一个小圆点；读不到 Orca 的已读记录时，「已完成」退回为「智能体已完成且工作区未读」。

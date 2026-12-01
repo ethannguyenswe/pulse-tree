@@ -3,11 +3,12 @@ import type {} from 'orca/frame'
 import '../protocol'
 import { withHostNode } from '../tree'
 import { STATUSES, type ProjectTree, type TreeNode, type WorktreeStatus } from '../types'
-import { statusName, strings } from './i18n'
-import { icon, setIcon, statusGlyph, type IconName } from './icons'
+import { strings } from './i18n'
+import { icon, setIcon, type IconName } from './icons'
 import {
   activeGuideKey,
   anyExpanded,
+  chipCounts,
   containerKeys,
   focusedWorkspaceId,
   jumpPosition,
@@ -18,10 +19,10 @@ import {
   parseStatusFilter,
   pathTo,
   planJump,
+  pressStatus,
   selectedStatuses,
   statusCounts,
   statusFilterActive,
-  toggleStatus,
   visibleRows,
   type FocusedWorkspace,
   type NavKey,
@@ -30,7 +31,7 @@ import {
 import { openMenu, type MenuEntry } from './contextMenu'
 import { openCreateDialog, openDeleteDialog } from './dialogs'
 import { CSS } from './style'
-import { refreshAges, renderMessage, renderRows } from './view'
+import { chipButton, refreshAges, renderMessage, renderRows, setChipCount } from './view'
 import { childTargets, descendantTargets, menuItems, targetOf } from '../worktrees'
 
 const COLLAPSED_KEY = 'collapsed'
@@ -104,21 +105,11 @@ function toolButton(name: IconName, label: string, onPress: () => void): HTMLBut
   return button
 }
 
-const filterButton = toolButton('filter', t.statusFilter, () => togglePopover())
-filterButton.hidden = true
-filterButton.setAttribute('aria-haspopup', 'dialog')
-filterButton.setAttribute('aria-expanded', 'false')
-const filterBadge = document.createElement('i')
-filterBadge.className = 'badge'
-filterBadge.hidden = true
-filterButton.appendChild(filterBadge)
-
-// Order: search, Filter, Refresh, Expand/Collapse all, Sidebar.
+// Order: search, Refresh, Expand/Collapse all, Sidebar.
 const refreshButton = toolButton('refresh', t.refresh, () => void reload(true))
 const toggleAllButton = toolButton('collapseAll', t.collapseAll, () => toggleAll())
 toolbar.append(
   search,
-  filterButton,
   refreshButton,
   toggleAllButton,
   toolButton('sidebar', t.toggleSidebar, () => void toggleSidebar())
@@ -135,112 +126,38 @@ jumpButton.type = 'button'
 jumpButton.addEventListener('click', () => jump())
 attention.append(attentionText, jumpButton)
 
-const showing = document.createElement('div')
-showing.className = 'showing'
-showing.hidden = true
-const showingText = document.createElement('span')
-showingText.className = 'text'
-const clearButton = document.createElement('button')
-clearButton.type = 'button'
-clearButton.textContent = t.clear
-clearButton.addEventListener('click', () => setStatuses(new Set(STATUSES)))
-showing.append(showingText, clearButton)
+// The status chips: one click shows or hides a status, Option/Alt+click shows only that one.
+const chipRow = document.createElement('div')
+chipRow.className = 'chiprow'
+chipRow.hidden = true
+chipRow.setAttribute('role', 'group')
+chipRow.setAttribute('aria-label', t.statusFilter)
 
-document.body.append(toolbar, attention, showing, treeEl, footer)
-
-// ---------------------------------------------------------------- status filter popover
-
-const popover = document.createElement('div')
-popover.className = 'popover'
-popover.id = 'status-popover'
-popover.hidden = true
-popover.setAttribute('role', 'dialog')
-popover.setAttribute('aria-label', t.statusFilter)
-filterButton.setAttribute('aria-controls', popover.id)
-const popoverTitle = document.createElement('div')
-popoverTitle.className = 'title'
-popoverTitle.textContent = t.popoverTitle
-popover.appendChild(popoverTitle)
-
-const options = new Map<WorktreeStatus, { box: HTMLInputElement; count: HTMLElement }>()
+const statusChips = new Map<WorktreeStatus, HTMLButtonElement>()
 for (const status of STATUSES) {
-  const option = document.createElement('div')
-  option.className = 'option'
-  const label = document.createElement('label')
-  const box = document.createElement('input')
-  box.type = 'checkbox'
-  box.addEventListener('change', () => setStatuses(toggleStatus(state.statuses, status)))
-  const name = document.createElement('span')
-  name.textContent = statusName(t, status)
-  label.append(box, statusGlyph(status), name)
-  const count = document.createElement('span')
-  count.className = 'count'
-  const only = document.createElement('button')
-  only.type = 'button'
-  only.className = 'only'
-  only.textContent = t.only
-  only.setAttribute('aria-label', `${t.only}: ${statusName(t, status)}`)
-  only.addEventListener('click', () => setStatuses(new Set([status])))
-  option.append(label, count, only)
-  popover.appendChild(option)
-  options.set(status, { box, count })
+  const button = chipButton(status, 0, t)
+  button.addEventListener('click', (event) => setStatuses(pressStatus(state.statuses, status, event.altKey)))
+  // Alt+Enter is "only" from the keyboard; a plain Enter or Space is an ordinary click.
+  button.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !event.altKey) return
+    event.preventDefault()
+    setStatuses(pressStatus(state.statuses, status, true))
+  })
+  statusChips.set(status, button)
+  chipRow.appendChild(button)
 }
-const showAll = document.createElement('button')
-showAll.type = 'button'
-showAll.className = 'show-all'
-showAll.textContent = t.showAll
-showAll.addEventListener('click', () => setStatuses(new Set(STATUSES)))
-popover.appendChild(showAll)
-document.body.appendChild(popover)
+// Shown at the end only while a status is hidden; restores them all.
+const allChip = document.createElement('button')
+allChip.type = 'button'
+allChip.className = 'chip chip-btn all'
+allChip.textContent = t.statusAll
+allChip.title = t.showAll
+allChip.setAttribute('aria-label', t.showAll)
+allChip.hidden = true
+allChip.addEventListener('click', () => setStatuses(new Set(STATUSES)))
+chipRow.appendChild(allChip)
 
-const popoverOpen = (): boolean => !popover.hidden
-
-function placePopover(): void {
-  const anchor = filterButton.getBoundingClientRect()
-  const { width } = popover.getBoundingClientRect()
-  popover.style.top = `${anchor.bottom + 4}px`
-  popover.style.left = `${Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8))}px`
-}
-
-window.addEventListener('resize', () => {
-  if (popoverOpen()) placePopover()
-})
-
-function onPopoverPointer(event: Event): void {
-  const target = event.target instanceof Node ? event.target : null
-  if (target && !popover.contains(target) && !filterButton.contains(target)) closePopover()
-}
-
-function onPopoverKey(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return
-  event.preventDefault()
-  event.stopPropagation()
-  closePopover()
-}
-
-function openPopover(): void {
-  popover.hidden = false
-  filterButton.setAttribute('aria-expanded', 'true')
-  placePopover()
-  document.addEventListener('pointerdown', onPopoverPointer, true)
-  document.addEventListener('keydown', onPopoverKey, true)
-  options.get(STATUSES.find((status) => state.statuses.has(status)) ?? 'needs')?.box.focus()
-}
-
-/** Closes the popover and gives focus back to the Filter button. */
-function closePopover(): void {
-  if (!popoverOpen()) return
-  popover.hidden = true
-  filterButton.setAttribute('aria-expanded', 'false')
-  document.removeEventListener('pointerdown', onPopoverPointer, true)
-  document.removeEventListener('keydown', onPopoverKey, true)
-  filterButton.focus()
-}
-
-function togglePopover(): void {
-  if (popoverOpen()) closePopover()
-  else openPopover()
-}
+document.body.append(toolbar, chipRow, attention, treeEl, footer)
 
 // ---------------------------------------------------------------- state
 
@@ -285,24 +202,25 @@ function updateFooter(): void {
   )
 }
 
-/** Filter button, "Showing ..." line, popover counts and the attention bar: all follow the loaded statuses. */
+/** The chip row and the attention bar: both follow the loaded statuses. */
 function updateStatusControls(): void {
   const tree = state.tree
   const hasStatus = tree?.hasStatus === true
   const nodes = tree?.nodes ?? []
-  filterButton.hidden = !hasStatus
-  const active = hasStatus && statusFilterActive(state.statuses)
-  filterBadge.hidden = !active
-  if (!hasStatus) closePopover()
+  chipRow.hidden = !hasStatus
 
-  showing.hidden = !active
-  if (active) showingText.textContent = t.showing(selectedStatuses(state.statuses).map((status) => statusName(t, status)).join(', '))
-
-  const counts = statusCounts(nodes)
-  for (const [status, { box, count }] of options) {
-    box.checked = state.statuses.has(status)
-    count.textContent = String(counts[status])
+  const counts = chipCounts(nodes)
+  for (const [status, button] of statusChips) {
+    const shown = state.statuses.has(status)
+    setChipCount(button, status, counts[status], t)
+    button.setAttribute('aria-pressed', String(shown))
+    button.classList.toggle('hidden-status', !shown)
+    button.classList.toggle('zero', counts[status] === 0)
   }
+  const active = hasStatus && statusFilterActive(state.statuses)
+  // The All chip vanishes once pressed: keep the keyboard focus in the row.
+  if (!active && document.activeElement === allChip) statusChips.get('needs')?.focus()
+  allChip.hidden = !active
 
   const needs = needsKeys(nodes)
   attention.hidden = !hasStatus || needs.length === 0
