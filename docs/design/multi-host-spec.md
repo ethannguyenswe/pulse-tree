@@ -1,0 +1,269 @@
+# Pulse Tree — multi-host & agent status: design spec
+
+Status: approved design, not yet implemented.
+Visual reference: [`multi-host-prototype.html`](multi-host-prototype.html) — open it in a browser; every control works.
+Prompts for coding agents, one per phase: [`agent-prompts.md`](agent-prompts.md).
+
+## 1. Goal
+
+Developers use Orca to run many agents across several machines. Pulse Tree today shows one host
+and a plain unread dot. This change lets one panel answer, at a glance:
+
+1. **Which worktrees need me right now**, on any host — the loudest signal in the panel.
+2. What is working, done, or idle — visible, but quiet.
+3. Which hosts are online, with each host collapsible to a single summary row.
+
+## 2. What the prototype is (and is not)
+
+The prototype is a standalone HTML mock. Treat it as the source of truth for **layout, states,
+colours, icons and interaction**, not for code structure.
+
+| In the prototype | Spec or mock? |
+| --- | --- |
+| The right-hand panel (toolbar, filter popover, attention bar, tree, footer) | **Spec** — implement this |
+| Editor area on the left, Orca status bar, light/dark toggle, toast | Mock context only; do not build |
+| Host names, latency, worktree statuses, ages | Sample data |
+| Refresh flipping two statuses | Demo of live updates; real data comes from Orca |
+| Row height 24px, lucide-style 24-grid icons | Keep the plugin's existing 22px rows and 16-grid icon style (see §6.8) |
+
+## 3. Non-goals — keep as is
+
+- `native-sidebar/` patch: untouched.
+- Right-click background colour menu (`colorMenu.ts`) and inherited tints: keep working.
+- Current-workspace highlight (`.row.current`), indent guides and active-guide darkening.
+- Keyboard model in `rows.ts` (↑ ↓ ← → Enter Space Home End).
+- EN/ZH strings via `i18n.ts`; every new string needs both.
+- Colours still come from Orca theme variables where one exists (`--orca-*`).
+
+## 4. Phase 0 — data discovery (blocks phases 2 and 3)
+
+The UI needs two facts the plugin does not read today. Before writing feature code, find out
+where Orca exposes them and write the answer to `docs/design/data-findings.md`.
+
+**A. Agent status per worktree.** Orca's own left sidebar already shows an *Agent Dashboard* with
+per-state counts (amber / green / grey), so the data exists somewhere. Check, in order:
+- raw output of `orca worktree list --json` (fields beyond those `parse.ts` reads today);
+- `orca --help` and sub-command help for anything about agents, terminals or sessions;
+- the plugin host API (`orca.host.call(...)`, events the worker can subscribe to) and its types
+  in `node_modules`/the `orca` module declarations.
+
+**B. Hosts / machines.** Orca's status bar shows "3 machines ok". Find how machines are listed,
+how a worktree is tied to a machine, how connection state is reported, and whether `tree.open`
+can open a worktree on a remote machine.
+
+Record for each: command or API, sample JSON (redact paths if needed), field names, how often it
+changes, and whether there is an event or only polling. Then propose the mapping below and
+**stop and report** before implementing.
+
+Proposed status mapping (hypothesis — confirm or correct in Phase 0):
+
+| Status | Meaning | Likely source |
+| --- | --- | --- |
+| `needs` | Agent is blocked on the user (permission prompt, question, error) | agent waiting state |
+| `working` | Agent is running | agent busy state |
+| `done` | Agent finished and the user has not looked yet | finished + `isUnread` |
+| `idle` | No agent, or finished and already seen | everything else |
+
+If no status source exists, ship phases 1 and 3 and keep the unread dot (see §5 fallback).
+
+## 5. Data model (target)
+
+Extend `src/types.ts`; keep every parser defensive like `parse.ts` does today.
+
+```ts
+export type WorktreeStatus = 'needs' | 'working' | 'done' | 'idle'
+
+export interface HostInfo {
+  readonly id: string
+  readonly name: string            // "Local Mac", "build-01"
+  readonly kind: 'local' | 'remote' // picks the laptop or server icon
+  readonly online: boolean
+  readonly detail: string | null    // e.g. "ssh · 18 ms"; offline rows show "offline · 12m"
+  readonly lastSeenAt: number | null
+}
+
+// WorktreeInfo gains:
+//   hostId: string
+//   status: WorktreeStatus
+//   statusSince: number | null   // drives the "3m / 1h / 2d" age label
+
+// TreeNodeKind gains 'host'. TreeNode gains:
+//   hostId: string | null
+//   status: WorktreeStatus | null   // leaves only
+//   statusSince: number | null
+//   online: boolean | null          // host nodes only
+```
+
+- `ProjectTree.nodes` becomes one `host` node per machine, each holding today's folder → repo →
+  worktree tree (built by the existing `buildTree` per host).
+- Always render the host level, even with one host: its summary row is useful on its own.
+- Host keys must be stable (`host:<id>`) and prefixed onto child keys, so stored collapse state
+  and background colours survive reloads and do not collide across hosts.
+- **Fallback:** when status data is unavailable, every leaf gets `status: null`, the status column
+  and filter button are hidden, the unread dot stays, and the footer explains why (like today's
+  `hostSource` note).
+
+## 6. UI spec
+
+### 6.1 Toolbar
+
+Order: search field, **Filter**, **Refresh**, **Expand/Collapse all**, **Sidebar**.
+
+| Button | Icon | Behaviour |
+| --- | --- | --- |
+| Filter | three lines getting shorter | Opens the status popover (§6.5). Shows a small accent dot when not all statuses are shown; `aria-expanded` reflects the popover. |
+| Refresh | two arrows forming a circle (clockwise, arrowheads at top-right and bottom-left) | Reloads. The icon spins while loading; `aria-busy` is set. |
+| Expand/Collapse all | one button. Collapse = chevrons pointing in (`⌄` over `⌃`); Expand = chevrons pointing out (`⌃` over `⌄`) | If any container (host, folder, repo) is expanded, the button shows **Collapse all**, and pressing it collapses everything, hosts included, which leaves the host summary list. Otherwise it shows **Expand all**. Label, tooltip and icon change together. Replaces today's separate + and − buttons. |
+| Sidebar | unchanged | unchanged |
+
+The prototype's icon paths are on a 24 grid (`ICONS` in the prototype script). Either redraw them
+on the plugin's 16 grid with stroke 1.2, or let `icon()` take a per-icon `viewBox`. Keep one
+consistent stroke style.
+
+### 6.2 Host row
+
+- Height: tree row + 6px (28px with 22px rows); weight 600; 1px divider above every host row except the first.
+- Chevron, host icon (laptop for `local`, server for `remote`) with an 8px connection dot at its
+  bottom-right (green = online, grey = offline, ringed with the row background), name, muted detail.
+- Right side: summary chips, one per status, glyph + count, **zero counts hidden**. The `needs`
+  chip is a pill with amber tint background and bold amber text; the others are muted.
+- Offline host: name muted, chips at 60% opacity, detail `offline · <time since last seen>`, plus a
+  **Reconnect** button (only if Phase 0 finds an API for it; otherwise omit). Children stay
+  browsable, are muted, and show *last known* status; their glyphs are at 55% opacity and do not
+  animate. Opening one shows a notification instead of navigating.
+
+### 6.3 Worktree row (and single-worktree repo row)
+
+- A fixed **status column at the right edge**, so the glyphs line up whatever the indent depth.
+- `needs`: the text **"needs you"** in bold amber, then the glyph. The row gets the amber tint
+  background and a 600-weight label. This is the only status that tints a row.
+- `working` / `done` / `idle`: the age (`3m`, `1h`, `2d`, from `statusSince`) in muted text, then the glyph.
+- Selected or current `needs` row: stronger amber tint. A `needs` tint overrides a user background
+  colour on that row only; the user colour still applies to its siblings and children.
+- When status data exists, the status glyph replaces the unread dot.
+
+### 6.4 Collapsed folder / repo rollup
+
+When a folder or repo is collapsed, its right side shows only the `needs` chip and the `working`
+chip (glyph + count) for its descendants. Expanded containers show nothing, so the tree stays quiet.
+
+### 6.5 Status filter popover
+
+- Anchored under the Filter button. Title "Show worktrees".
+- Four rows, one per status: checkbox, glyph, label, total count across all hosts, and an **Only**
+  button. Footer button: **Show all**.
+- Escape or a click outside closes it and returns focus to the Filter button.
+- When a status is hidden, a one-line bar under the toolbar reads "Showing Needs you, Working",
+  with a **Clear** button.
+- Persist the selection in plugin storage (new key, e.g. `statusFilter`), next to `collapsed`.
+
+Filter semantics (pure function in `rows.ts`, unit-tested):
+- A leaf is visible if its status is selected **and** it matches the text filter (its own label or
+  branch, or any ancestor's label).
+- A container is visible if any descendant is visible.
+- While a status or text filter is active, folders and repos are shown expanded **without changing
+  the stored collapse state**. Hosts still honour their own collapse state.
+- An expanded host with no visible children shows one muted line: "No worktrees match".
+
+### 6.6 "Needs you" attention bar
+
+- A slim bar between the toolbar and the tree, amber tint, shown only when at least one
+  worktree on an online host has `needs`.
+- Text: "3 worktrees need you · 2 hosts". Button: **Jump**, which becomes `1/3`, `2/3`… after the first press.
+- Jump goes to the next `needs` worktree in tree order and wraps around. It expands that worktree's
+  host and ancestors, adds `needs` back to the filter if it was hidden, clears the text filter if
+  the filter hides the target, then selects and scrolls to the row.
+
+### 6.7 Status glyphs
+
+Each status has its own shape, so status never depends on colour alone.
+
+| Status | Glyph (12px box) | Motion |
+| --- | --- | --- |
+| needs | 8px filled amber dot | Pulse ring (scale 0.6 → 1.6, fade out, 1.8s loop), on worktree rows only; chips stay still |
+| working | ring track at 25% opacity plus a quarter arc in blue | Rotates, 1s linear |
+| done | check mark in green | none |
+| idle | 8px hollow grey ring, 1.5px stroke | none |
+
+All motion is off under `prefers-reduced-motion: reduce`.
+
+### 6.8 Colours, sizes, theme
+
+Keep `ROW_HEIGHT = 22`, `INDENT` and the guide maths. Font sizes stay as they are (13px rows, 12px detail).
+
+| Token | Light | Dark | Notes |
+| --- | --- | --- | --- |
+| needs (glyph) | `#d97706` | `#f59e0b` | |
+| needs text | `#a14a04` | `#fbbf24` | ≥ 4.5:1 on panel background |
+| needs row tint | `rgba(217,119,6,.09)` | `rgba(245,158,11,.12)` | |
+| needs strong tint (selected row, pill) | `rgba(217,119,6,.18)` | `rgba(245,158,11,.22)` | |
+| working | `#2563eb` | `#60a5fa` | |
+| done | `#15803d` | `#4ade80` | |
+| idle | `#8c8c8c` | `#8f8f8f` | |
+| host online dot | `#16a34a` | `#4ade80` | |
+| host offline dot | `#9a9a9a` | `#777777` | |
+| **folder icon** | `#a5814f` | `#cfae7e` | was `#d8a24a`; soft sand, kept away from the amber of `needs` |
+| **repo icon** (incl. home / single-worktree repo) | `#3f8a92` | `#78bcc2` | was `#5b9bd5`; soft teal, so it does not clash with `working` blue |
+| **worktree icon** | `#8573c2` | `#ab9de6` | was `#9a7fd1`; lavender, close to the original |
+
+Structural icons may only use these three hues; status colours are reserved for status.
+The stylesheet already declares `color-scheme: light dark`. Check whether the panel follows Orca's
+theme through `prefers-color-scheme` or only through the `--orca-*` variables, and pick the dark
+values accordingly. Put every value above in CSS custom properties defined once.
+
+### 6.9 Accessibility
+
+- Every worktree row's `aria-label` includes its status ("needs you", "working"…) and its host.
+- Host rows' `aria-label`: name, online/offline, and the non-zero counts.
+- Filter popover controls are real checkboxes with labels. Focus is returned on close.
+- Visible focus on all new buttons. Toolbar buttons keep `title` plus `aria-label`.
+
+### 6.10 New strings (add to both EN and ZH in `i18n.ts`)
+
+| Key | EN | ZH |
+| --- | --- | --- |
+| statusFilter | Show worktrees by status | 按状态显示工作区 |
+| statusNeeds | Needs you | 需要你处理 |
+| statusWorking | Working | 运行中 |
+| statusDone | Done | 已完成 |
+| statusIdle | Idle | 空闲 |
+| needsYouShort | needs you | 待处理 |
+| only | Only | 仅此项 |
+| showAll | Show all | 显示全部 |
+| showing | Showing {list} | 正在显示：{list} |
+| clear | Clear | 清除 |
+| attention | {n} worktrees need you · {h} hosts | {n} 个工作区需要你处理 · {h} 台主机 |
+| jump | Jump | 跳转 |
+| offline | offline · {ago} | 离线 · {ago} |
+| reconnect | Reconnect | 重新连接 |
+| hostOffline | {host} is offline. Reconnect to open {name}. | {host} 已离线，重新连接后才能打开 {name}。 |
+| noWorktreesMatch | No worktrees match | 没有匹配的工作区 |
+| noStatusSource | Agent status is unavailable, so the status filter is hidden. | 读取不到 agent 状态，已隐藏状态筛选。 |
+
+Singular and plural wording for `attention` is needed in EN.
+
+## 7. Delivery phases
+
+Each phase ends green on the project checks (from README → 开发):
+
+```sh
+orca plugin test .
+npx -p typescript@5 tsc -p . --noEmit
+orca plugin validate .
+```
+
+One commit per phase; do not mix phases.
+
+| Phase | Scope | Needs Phase 0? | Tests to add |
+| --- | --- | --- | --- |
+| 0 | Data discovery → `data-findings.md`, then stop | — | — |
+| 1 | Toolbar: new refresh icon, merged Expand/Collapse toggle, new icon colours (light and dark) | No | `rows.test.ts`: the "is anything expanded" helper behind the toggle |
+| 2 | Status: model and parsing, status column and glyphs, needs row tint, collapsed rollup, filter popover and filter bar, attention bar and Jump, stored filter, fallback | Yes (A) | `rows.test.ts`: filter visibility, auto-expand without touching stored state, rollup counts, Jump order and wrap-around |
+| 3 | Hosts: `HostInfo`, a tree per host, host row and summary, offline state, Reconnect if supported, prefixed keys | Yes (B) | `tree.test.ts`: per-host grouping, stable keys, offline host keeps last-known status |
+
+## 8. Open questions for the owner
+
+1. Is "done" = finished **and unread**, or any finished agent? (This decides when `done` turns into `idle`.)
+2. Should the local machine always come first, with the rest sorted by name? Or by number of `needs`?
+3. Should the attention bar count offline hosts' last-known `needs`? (Spec: no.)
+4. Is a desktop notification wanted when a worktree enters `needs`? (Not in scope; `notifications:show` is already granted.)

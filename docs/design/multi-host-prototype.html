@@ -1,0 +1,1242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pulse Tree — multi-host panel</title>
+<style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }
+  .od-nowrap  { white-space: nowrap; }
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; }
+
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+/* ---------- Tokens (light) ---------- */
+:root {
+  --bg: #ffffff;
+  --bg-elev: #ffffff;
+  --chrome: #f7f7f7;
+  --fg: #1a1a1a;
+  --muted: #666666;
+  --icon: #7a7a7a;
+  --border: #e4e4e4;
+  --border-soft: #efefef;
+  --guide: #e2e2e2;
+  --hover: #f2f2f2;
+  --select: #e8e8e8;
+  --focus: #2563eb;
+
+  --needs: #d97706;
+  --needs-fg: #a14a04;
+  --needs-tint: rgba(217, 119, 6, 0.09);
+  --needs-tint-strong: rgba(217, 119, 6, 0.18);
+  --working: #2563eb;
+  --done: #15803d;
+  --idle: #8c8c8c;
+  --online: #16a34a;
+  --offline: #9a9a9a;
+  /* structure icons: soft hues kept clear of the status colours (amber / blue / green) */
+  --ic-folder: #a5814f;
+  --ic-repo: #3f8a92;
+  --ic-worktree: #8573c2;
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+
+  --row-h: 24px;
+  --host-h: 32px;
+  --indent: 18px;
+  --base-pad: 6px;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.04);
+
+  --t-fast: 150ms;
+  --t-base: 200ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  color-scheme: light;
+}
+/* ---------- Tokens (dark) ---------- */
+:root[data-theme="dark"] {
+  --bg: #1e1e1e;
+  --bg-elev: #262626;
+  --chrome: #181818;
+  --fg: #e8e8e8;
+  --muted: #a6a6a6;
+  --icon: #9a9a9a;
+  --border: #333333;
+  --border-soft: #2b2b2b;
+  --guide: #3a3a3a;
+  --hover: #2a2d2e;
+  --select: #37373d;
+  --focus: #60a5fa;
+
+  --needs: #f59e0b;
+  --needs-fg: #fbbf24;
+  --needs-tint: rgba(245, 158, 11, 0.12);
+  --needs-tint-strong: rgba(245, 158, 11, 0.22);
+  --working: #60a5fa;
+  --done: #4ade80;
+  --idle: #8f8f8f;
+  --online: #4ade80;
+  --offline: #777777;
+  --ic-folder: #cfae7e;
+  --ic-repo: #78bcc2;
+  --ic-worktree: #ab9de6;
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  color-scheme: dark;
+}
+
+/* ---------- Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: var(--text-sm)/1.4 var(--font-ui);
+  color: var(--fg);
+  background: var(--chrome);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; }
+
+.app { display: flex; flex-direction: column; height: 100vh; }
+.main { flex: 1 1 0; min-height: 0; display: flex; }
+
+/* ---------- Editor mock (Orca host chrome) ---------- */
+.editor {
+  flex: 1 1 0; min-width: 0;
+  display: flex; flex-direction: column;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+.tabs {
+  flex: none; height: 40px;
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--chrome);
+}
+.tab {
+  display: flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 12px;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  min-width: 0;
+}
+.tab-title { font-weight: 500; white-space: nowrap; }
+.tab-host { color: var(--muted); font-size: var(--text-xs); }
+.term {
+  flex: 1 1 0; min-height: 0; overflow: auto;
+  padding: 24px;
+  font: 14px/1.6 var(--font-mono);
+  color: var(--fg);
+}
+.term p { margin: 0; }
+.term .dim { color: var(--muted); }
+.term .log { margin-top: 16px; }
+
+/* ---------- Plugin panel ---------- */
+.panel {
+  flex: none;
+  width: clamp(320px, 32vw, 420px);
+  display: flex; flex-direction: column;
+  background: var(--bg);
+  position: relative;
+}
+@media (max-width: 767px) {
+  .editor { display: none; }
+  .panel { width: 100%; }
+}
+
+.activity {
+  flex: none; height: 40px;
+  display: flex; align-items: center; gap: 4px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--icon);
+}
+.activity .slot {
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  --od-icon-size: 18px;
+}
+.activity .slot.is-active { color: var(--fg); box-shadow: inset 0 -2px 0 var(--fg); }
+.activity .title { margin-left: 8px; font-weight: 600; font-size: var(--text-xs); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+
+.toolbar {
+  flex: none;
+  display: flex; align-items: center; gap: 4px;
+  padding: 8px;
+  position: relative;
+}
+.search {
+  flex: 1 1 0; min-width: 0;
+  position: relative;
+  display: flex; align-items: center;
+}
+.search .od-icon {
+  position: absolute; left: 8px; top: 50%; margin-top: -7px;
+  --od-icon-size: 14px; color: var(--icon); pointer-events: none;
+}
+.search input {
+  width: 100%; height: 28px;
+  padding: 0 8px 0 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease-out);
+}
+.search input::placeholder { color: var(--muted); }
+.search input:focus-visible { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus), transparent 75%); }
+
+.tool {
+  flex: none;
+  position: relative;
+  display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--r-md);
+  background: transparent;
+  color: var(--icon);
+  cursor: pointer;
+  --od-icon-size: 16px;
+  transition: background-color var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out);
+}
+.tool:hover { background: var(--hover); color: var(--fg); }
+.tool:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; color: var(--fg); }
+.tool[aria-pressed="true"], .tool[aria-expanded="true"] { background: var(--select); color: var(--fg); }
+.tool .badge {
+  position: absolute; top: 4px; right: 4px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--focus);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.tool.is-spinning .od-icon { animation: spin 700ms linear infinite; }
+.tool:disabled { cursor: default; opacity: 0.5; }
+
+/* Filter popover */
+.popover {
+  position: absolute; top: 40px; right: 8px;
+  width: 256px;
+  padding: 4px;
+  background: var(--bg-elev);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  z-index: 20;
+}
+.popover.is-entering { animation: pop-in var(--t-base) var(--ease-out); }
+.pop-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 8px 4px;
+  font-size: var(--text-xs); font-weight: 600; color: var(--muted);
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.opt {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 32px; padding: 0 4px 0 8px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.opt:hover { background: var(--hover); }
+.opt input { margin: 0; width: 14px; height: 14px; accent-color: var(--fg); cursor: pointer; }
+.opt input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.opt-name { flex: 1 1 0; min-width: 0; }
+.opt-count { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 16px; text-align: right; }
+.only {
+  height: 24px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.only:hover { background: var(--select); color: var(--fg); }
+.only:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; color: var(--fg); }
+.pop-foot {
+  display: flex; justify-content: flex-end;
+  margin-top: 4px; padding: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+.link-btn {
+  height: 28px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm);
+  background: transparent; color: var(--fg);
+  font-size: var(--text-xs); font-weight: 600;
+  cursor: pointer;
+}
+.link-btn:hover { background: var(--hover); }
+.link-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* Active filter line */
+.filterline {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 8px 8px;
+  padding: 0 4px 0 8px;
+  min-height: 28px;
+  border-radius: var(--r-md);
+  background: var(--hover);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.filterline strong { color: var(--fg); font-weight: 600; }
+
+/* Needs-you attention bar */
+.attn {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 8px 8px;
+  padding: 0 4px 0 12px;
+  height: 32px;
+  border-radius: var(--r-md);
+  background: var(--needs-tint);
+  color: var(--needs-fg);
+}
+.attn-text { flex: 1 1 0; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.attn-btn {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm);
+  background: var(--needs-tint-strong);
+  color: var(--needs-fg);
+  font-size: var(--text-xs); font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  --od-icon-size: 12px;
+}
+.attn-btn:hover { background: color-mix(in srgb, var(--needs), transparent 70%); }
+.attn-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+/* ---------- Tree ---------- */
+.tree {
+  flex: 1 1 0; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+  outline: none;
+}
+.row {
+  display: flex; align-items: center;
+  height: var(--row-h);
+  padding-left: var(--base-pad);
+  padding-right: 8px;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+}
+.row:hover { background: var(--hover); }
+.row[aria-selected="true"] { background: var(--select); }
+.row:focus-visible { box-shadow: inset 0 0 0 1px var(--focus); }
+
+.row.is-needs { background: var(--needs-tint); }
+.row.is-needs:hover { background: color-mix(in srgb, var(--needs-tint-strong), var(--hover) 40%); }
+.row.is-needs[aria-selected="true"] { background: var(--needs-tint-strong); }
+.row.is-needs .label { font-weight: 600; }
+
+.guide {
+  flex: none; align-self: stretch;
+  width: var(--indent);
+  background: linear-gradient(var(--guide), var(--guide)) no-repeat 8px 0 / 1px 100%;
+}
+.guide.is-active { background-image: linear-gradient(var(--icon), var(--icon)); }
+.twisty {
+  flex: none;
+  width: 16px; height: 16px;
+  display: grid; place-items: center;
+  color: var(--icon);
+  --od-icon-size: 12px;
+}
+.twisty .od-icon { transition: transform var(--t-fast) var(--ease-out); }
+.row[aria-expanded="true"] .twisty .od-icon { transform: rotate(90deg); }
+.kind { flex: none; margin: 0 6px 0 2px; color: var(--icon); --od-icon-size: 16px; }
+.kind.k-folder { color: var(--ic-folder); }
+.kind.k-repo { color: var(--ic-repo); }
+.kind.k-worktree { color: var(--ic-worktree); }
+.row.is-stale .kind { opacity: 0.6; }
+.label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.detail {
+  flex: 1 1 0; min-width: 0;
+  margin-left: 8px;
+  overflow: hidden; text-overflow: ellipsis;
+  color: var(--muted); font-size: var(--text-xs);
+}
+.trail {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  margin-left: 8px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.trail .age { min-width: 24px; text-align: right; }
+.trail .needs-word { color: var(--needs-fg); font-weight: 600; }
+
+/* Host header row */
+.row.host {
+  height: var(--host-h);
+  font-weight: 600;
+  border-top: 1px solid var(--border-soft);
+}
+.row.host:first-child { border-top: 0; }
+.host-icon { position: relative; flex: none; display: grid; place-items: center; margin: 0 8px 0 2px; color: var(--fg); --od-icon-size: 16px; }
+.conn {
+  position: absolute; right: -3px; bottom: -2px;
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--online);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.row.host[aria-selected="true"] .conn { box-shadow: 0 0 0 2px var(--select); }
+.conn.is-off { background: var(--offline); }
+.row.host .detail { font-weight: 400; }
+.row.host.is-offline .label { color: var(--muted); }
+.row.host.is-offline .sum { opacity: 0.6; }
+.row.is-stale { color: var(--muted); }
+.row.is-stale .st { opacity: 0.55; }
+
+.sum {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 20px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.sum.needs {
+  padding: 0 8px 0 6px;
+  border-radius: 9999px;
+  background: var(--needs-tint-strong);
+  color: var(--needs-fg);
+  font-weight: 700;
+}
+.reconnect {
+  height: 22px; padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--text-xs); font-weight: 600;
+  cursor: pointer;
+}
+.reconnect:hover { background: var(--hover); }
+.reconnect:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.reconnect:disabled { cursor: default; color: var(--muted); }
+
+.row.note { cursor: default; color: var(--muted); font-style: italic; }
+.row.note:hover { background: transparent; }
+
+/* ---------- Status glyphs (each has a distinct shape, not only a colour) ---------- */
+.st { flex: none; position: relative; display: inline-grid; place-items: center; width: 12px; height: 12px; --od-icon-size: 12px; }
+.st-needs::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
+.st-needs.is-live::after {
+  content: ""; position: absolute; inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--needs);
+  opacity: 0;
+  animation: pulse 1.8s var(--ease-out) infinite;
+}
+.st-working { color: var(--working); animation: spin 1s linear infinite; }
+.st-done { color: var(--done); }
+.st-idle::before { content: ""; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--idle); }
+
+/* ---------- Footer & status bar ---------- */
+.foot {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  height: 28px; padding: 0 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.foot .od-fill { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.statusbar {
+  flex: none;
+  display: flex; align-items: center; gap: 16px;
+  height: 28px; padding: 0 8px 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--chrome);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.statusbar .od-fill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.statusbar .tool { width: 24px; height: 24px; --od-icon-size: 14px; }
+
+/* Toast */
+.toast {
+  position: absolute; left: 12px; right: 12px; bottom: 40px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: var(--text-xs);
+  box-shadow: var(--shadow-pop);
+  z-index: 30;
+  animation: pop-in var(--t-base) var(--ease-out);
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 0% { transform: scale(0.6); opacity: 0.7; } 100% { transform: scale(1.6); opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="main">
+    <!-- Orca editor (context only) -->
+    <section class="editor" aria-label="Editor">
+      <div class="tabs">
+        <div class="tab">
+          <span class="tab-title" id="tabTitle">Claude Code</span>
+          <span class="tab-host" id="tabHost">Local Mac</span>
+        </div>
+      </div>
+      <div class="term" aria-live="polite">
+        <p><strong>Claude Code</strong> <span class="dim">v2.1.333</span></p>
+        <p class="dim">Opus 5.5 with high effort</p>
+        <p class="dim" id="termPath">~/orca/workspaces/pulse-tree/diatom</p>
+        <div class="log" id="termLog"></div>
+      </div>
+    </section>
+
+    <!-- Pulse Tree plugin panel -->
+    <aside class="panel" aria-label="Pulse Tree">
+      <div class="activity" aria-hidden="true">
+        <span class="slot is-active" id="actFolder"></span>
+        <span class="slot" id="actFiles"></span>
+        <span class="slot" id="actBranch"></span>
+        <span class="slot" id="actChecks"></span>
+        <span class="title">Pulse Tree</span>
+      </div>
+
+      <div class="toolbar">
+        <label class="search">
+          <span id="searchIcon"></span>
+          <input id="search" type="text" placeholder="Filter projects" aria-label="Filter projects and worktrees" autocomplete="off" spellcheck="false" />
+        </label>
+        <button class="tool" id="btnFilter" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="filterPop" aria-label="Show worktrees by status" title="Show worktrees by status"></button>
+        <button class="tool" id="btnRefresh" type="button" aria-label="Refresh" title="Refresh"></button>
+        <button class="tool" id="btnToggleAll" type="button" aria-label="Collapse all" title="Collapse all"></button>
+        <button class="tool" id="btnSidebar" type="button" aria-pressed="false" aria-label="Hide Orca sidebar" title="Hide Orca sidebar"></button>
+
+        <div class="popover" id="filterPop" role="group" aria-label="Show worktrees by status" hidden>
+          <div class="pop-head"><span>Show worktrees</span></div>
+          <div id="filterOpts"></div>
+          <div class="pop-foot"><button class="link-btn" id="btnShowAll" type="button">Show all</button></div>
+        </div>
+      </div>
+
+      <div class="filterline" id="filterLine" hidden>
+        <span class="od-fill" id="filterText"></span>
+        <button class="link-btn" id="btnClearFilter" type="button">Clear</button>
+      </div>
+
+      <div class="attn" id="attn" role="status" hidden>
+        <span class="st st-needs" aria-hidden="true"></span>
+        <span class="attn-text" id="attnText"></span>
+        <button class="attn-btn" id="attnNext" type="button"></button>
+      </div>
+
+      <div class="tree" id="tree" role="tree" aria-label="Hosts, projects and worktrees"></div>
+
+      <div class="foot">
+        <span class="od-fill" id="footHosts"></span>
+        <span class="od-nowrap" id="footUpdated">Updated 2m ago</span>
+      </div>
+
+      <div class="toast" id="toast" role="status" hidden></div>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span class="od-fill">Orca</span>
+    <span class="od-nowrap" id="statusHosts"></span>
+    <button class="tool" id="btnTheme" type="button" aria-label="Switch to dark theme" title="Switch to dark theme"></button>
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ---------- Icons: one line family, 24px grid, 1.75 stroke ---------- */
+  const ICONS = {
+    chevron: '<path d="m9 18 6-6-6-6"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    repo: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
+    branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+    laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
+    server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    filter: '<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>',
+    refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    expandAll: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+    collapseAll: '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>',
+    sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    files: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    checks: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+  };
+  const icon = (name) =>
+    `<svg class="od-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
+  const STATUSES = ['needs', 'working', 'done', 'idle'];
+  const LABEL = { needs: 'Needs you', working: 'Working', done: 'Done', idle: 'Idle' };
+
+  function glyph(status, live) {
+    if (status === 'needs') return `<span class="st st-needs${live ? ' is-live' : ''}" aria-hidden="true"></span>`;
+    if (status === 'idle') return '<span class="st st-idle" aria-hidden="true"></span>';
+    if (status === 'working') return '<svg class="od-icon st st-working" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="2"/><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    return '<svg class="od-icon st st-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /* ---------- Sample data (mirrors the projects in the screenshot) ---------- */
+  const W = (name, status, age, branch) => ({ kind: 'worktree', name, status, age, branch: branch || null });
+  const R1 = (name, branch, status, age) => ({ kind: 'repo', name, status, age, branch });
+  const REPO = (name, children) => ({ kind: 'repo', name, children });
+  const DIR = (name, children) => ({ kind: 'folder', name, children });
+
+  const hosts = [
+    {
+      kind: 'host', id: 'local', name: 'Local Mac', type: 'laptop', online: true, meta: 'this Mac',
+      root: '~/orca/workspaces',
+      children: [
+        DIR('~/Documents/Amanotes', [
+          REPO('AmanotesVault', [
+            W('main', 'idle', '1d'),
+            W('Chore orca resource idle', 'done', '14m', 'chore-orca-resource-idle'),
+            W('Chore remove agent kit', 'working', '3m', 'chore-remove-agent-kit'),
+            W('Feat fork better project', 'needs', '6m', 'ethannguyenswe/feat-fork-better-project'),
+            W('flatworm', 'idle', '2d'),
+            W('paddlefish', 'done', '1h'),
+            W('pyrosome', 'working', '8m', 'ethannguyenswe/pyrosome')
+          ])
+        ]),
+        DIR('~/SourceCode/agent-team-workflow', [
+          R1('agent-kit', 'main', 'idle', '3d'),
+          R1('kit-smoke', 'main', 'done', '2h')
+        ]),
+        DIR('~/SourceCode/orca-plugin', [
+          REPO('pulse-tree', [
+            W('main', 'idle', '1d'),
+            W('diatom', 'working', '5m')
+          ])
+        ])
+      ]
+    },
+    {
+      kind: 'host', id: 'build', name: 'build-01', type: 'server', online: true, meta: 'ssh · 18 ms',
+      root: '/srv/orca/workspaces',
+      children: [
+        DIR('~/work/game-studio', [
+          REPO('airplane', [
+            W('main', 'idle', '1d'),
+            W('kit2-upgrade', 'working', '12m'),
+            W('kit2-upgrade-review', 'needs', '2m')
+          ]),
+          REPO('beat-blader', [
+            W('main', 'idle', '1d'),
+            W('kit2-upgrade', 'done', '40m'),
+            W('kit2-upgrade-review', 'working', '4m')
+          ]),
+          R1('beat-drums', 'main', 'idle', '1d'),
+          REPO('beat-drums-v2', [
+            W('main', 'idle', '2d'),
+            W('Feat beat drums v2', 'needs', '11m', 'feat-beat-drums-v2')
+          ]),
+          REPO('bus-jam', [
+            W('hub-remote-cdn', 'done', '3h'),
+            W('kit2-upgrade', 'working', '9m'),
+            W('kit2-upgrade-r2', 'done', '1h'),
+            W('kit2-upgrade-r3', 'working', '1m'),
+            W('kit2-upgrade-review', 'idle', '1d'),
+            W('kit2-upgrade-review-r2', 'done', '2h'),
+            W('kit2-upgrade-review-r3', 'idle', '1d')
+          ]),
+          REPO('dancing-line', [
+            W('main', 'idle', '2d'),
+            W('kit2-upgrade', 'done', '5h')
+          ])
+        ])
+      ]
+    },
+    {
+      kind: 'host', id: 'gpu', name: 'gpu-box', type: 'server', online: false, meta: 'offline · 12m',
+      root: '/home/orca/workspaces',
+      children: [
+        DIR('~/projects', [
+          REPO('tiles-hop-3', [
+            W('main', 'idle', '1d'),
+            W('kit2-upgrade-review-r2', 'done', '1d')
+          ]),
+          REPO('pianify', [
+            W('main', 'idle', '1d'),
+            W('kit2-upgrade', 'working', '15m')
+          ])
+        ])
+      ]
+    }
+  ];
+
+  /* ---------- Normalise: keys, parents, host links ---------- */
+  const byKey = new Map();
+  const isLeaf = (n) => n.status != null;
+  function index(node, parent, host) {
+    node.parent = parent;
+    node.host = host || node;
+    node.key = parent ? `${parent.key}/${node.name}` : `host:${node.id}`;
+    byKey.set(node.key, node);
+    (node.children || []).forEach((c) => index(c, node, node.host));
+  }
+  hosts.forEach((h) => index(h, null, null));
+
+  /* ---------- State ---------- */
+  const state = {
+    expanded: new Set(),
+    filter: new Set(STATUSES),
+    query: '',
+    selected: 'host:local/~/SourceCode/orca-plugin/pulse-tree/diatom',
+    attnIndex: -1,
+    refreshed: 0,
+    sidebarHidden: false
+  };
+  [
+    'host:local', 'host:local/~/Documents/Amanotes', 'host:local/~/Documents/Amanotes/AmanotesVault',
+    'host:local/~/SourceCode/agent-team-workflow', 'host:local/~/SourceCode/orca-plugin',
+    'host:local/~/SourceCode/orca-plugin/pulse-tree',
+    'host:build', 'host:build/~/work/game-studio', 'host:build/~/work/game-studio/airplane',
+    'host:build/~/work/game-studio/beat-drums-v2'
+  ].forEach((k) => state.expanded.add(k));
+
+  /* ---------- DOM ---------- */
+  const $ = (id) => document.getElementById(id);
+  const tree = $('tree');
+  const search = $('search');
+  const btnFilter = $('btnFilter');
+  const btnRefresh = $('btnRefresh');
+  const btnToggleAll = $('btnToggleAll');
+  const btnSidebar = $('btnSidebar');
+  const btnTheme = $('btnTheme');
+  const pop = $('filterPop');
+  const filterOpts = $('filterOpts');
+
+  $('searchIcon').outerHTML = icon('search');
+  btnFilter.innerHTML = icon('filter') + '<span class="badge" id="filterBadge" hidden></span>';
+  btnRefresh.innerHTML = icon('refresh');
+  btnSidebar.innerHTML = icon('sidebar');
+  $('actFolder').innerHTML = icon('folder');
+  $('actFiles').innerHTML = icon('files');
+  $('actBranch').innerHTML = icon('branch');
+  $('actChecks').innerHTML = icon('checks');
+  $('attnNext').innerHTML = '<span id="attnNextText">Jump</span>' + icon('arrowDown');
+
+  /* ---------- Derived data ---------- */
+  function leaves(node, out = []) {
+    if (isLeaf(node)) out.push(node);
+    else (node.children || []).forEach((c) => leaves(c, out));
+    return out;
+  }
+  function counts(node) {
+    const c = { needs: 0, working: 0, done: 0, idle: 0 };
+    leaves(node).forEach((l) => { c[l.status]++; });
+    return c;
+  }
+  const isFiltering = () => state.query !== '' || state.filter.size < STATUSES.length;
+  const textOf = (n) => `${n.name} ${n.branch || ''}`.toLowerCase();
+
+  function visible(node, ancestorMatch) {
+    const selfMatch = ancestorMatch || state.query === '' || textOf(node).includes(state.query);
+    if (isLeaf(node)) return state.filter.has(node.status) && selfMatch;
+    return (node.children || []).some((c) => visible(c, selfMatch));
+  }
+  function isOpen(node) {
+    if (node.kind === 'host') return state.expanded.has(node.key);
+    return isFiltering() || state.expanded.has(node.key);
+  }
+  const allParents = () => [...byKey.values()].filter((n) => !isLeaf(n));
+
+  /* ---------- Rows ---------- */
+  let rows = [];
+  function buildRows() {
+    rows = [];
+    hosts.forEach((h) => {
+      rows.push({ node: h, level: 1 });
+      if (!state.expanded.has(h.key)) return;
+      const before = rows.length;
+      h.children.forEach((c) => walk(c, 2, false));
+      if (rows.length === before) rows.push({ note: 'No worktrees match', level: 2, host: h });
+    });
+  }
+  function walk(node, level, ancestorMatch) {
+    if (!visible(node, ancestorMatch)) return;
+    rows.push({ node, level });
+    const selfMatch = ancestorMatch || state.query === '' || textOf(node).includes(state.query);
+    if (!isLeaf(node) && isOpen(node)) node.children.forEach((c) => walk(c, level + 1, selfMatch));
+  }
+
+  function selectedAncestorKeys() {
+    const set = new Set();
+    let n = byKey.get(state.selected);
+    while (n && n.parent) { set.add(n.parent.key); n = n.parent; }
+    return set;
+  }
+
+  function guides(level, row) {
+    // one guide per ancestor level; the guide belonging to the selected row's ancestry is darker
+    let html = '';
+    const activeAnc = selectedAncestorKeys();
+    const chain = [];
+    let p = row.node ? row.node.parent : row.host;
+    while (p) { chain.unshift(p); p = p.parent; }
+    for (let i = 1; i < level; i++) {
+      const anc = chain[i - 1];
+      const active = anc && activeAnc.has(anc.key) && state.selected !== anc.key;
+      html += `<span class="guide${active ? ' is-active' : ''}" aria-hidden="true"></span>`;
+    }
+    return html;
+  }
+
+  function summaryChips(c, opts) {
+    const order = opts.all ? STATUSES : ['needs', 'working'];
+    return order.filter((s) => c[s] > 0).map((s) =>
+      `<span class="sum ${s}" title="${c[s]} ${LABEL[s].toLowerCase()}">${glyph(s, false)}<span>${c[s]}</span></span>`
+    ).join('');
+  }
+
+  function ariaSummary(c) {
+    const parts = STATUSES.filter((s) => c[s] > 0).map((s) => `${c[s]} ${LABEL[s].toLowerCase()}`);
+    return parts.length ? parts.join(', ') : 'no worktrees';
+  }
+
+  function rowHTML(r, tabbable) {
+    if (r.note) {
+      return `<div class="row note" role="treeitem" aria-level="${r.level}" aria-disabled="true">${guides(r.level, r)}<span class="twisty"></span><span class="label">${esc(r.note)}</span></div>`;
+    }
+    const n = r.node;
+    const sel = state.selected === n.key;
+    const common = `data-key="${esc(n.key)}" role="treeitem" aria-level="${r.level}" aria-selected="${sel}" tabindex="${tabbable ? 0 : -1}"`;
+
+    if (n.kind === 'host') {
+      const open = state.expanded.has(n.key);
+      const c = counts(n);
+      const conn = n.online ? '' : ' is-off';
+      let trail = summaryChips(c, { all: true });
+      if (!n.online) {
+        trail = `<button class="reconnect" type="button" data-reconnect="${esc(n.id)}" ${n.connecting ? 'disabled' : ''}>${n.connecting ? 'Connecting…' : 'Reconnect'}</button>` + trail;
+      }
+      const label = `${n.name}, ${n.online ? 'online' : 'offline'}, ${ariaSummary(c)}`;
+      return `<div class="row host${n.online ? '' : ' is-offline'}" ${common} aria-expanded="${open}" aria-label="${esc(label)}">
+        <span class="twisty">${icon('chevron')}</span>
+        <span class="host-icon">${icon(n.type)}<span class="conn${conn}"></span></span>
+        <span class="label">${esc(n.name)}</span>
+        <span class="detail">${esc(n.meta)}</span>
+        <span class="trail">${trail}</span>
+      </div>`;
+    }
+
+    const stale = !n.host.online;
+    if (isLeaf(n)) {
+      const live = n.status === 'needs' && !stale;
+      const word = n.status === 'needs'
+        ? `<span class="needs-word">needs you</span>`
+        : `<span class="age">${esc(n.age)}</span>`;
+      const detail = n.branch && n.branch !== n.name ? n.branch : '';
+      const label = `${n.name}${detail ? `, branch ${detail}` : ''}, ${LABEL[n.status]}${stale ? ' (last known)' : ''}, on ${n.host.name}`;
+      const cls = ['row', n.status === 'needs' ? 'is-needs' : '', stale ? 'is-stale' : ''].filter(Boolean).join(' ');
+      return `<div class="${cls}" ${common} aria-label="${esc(label)}">
+        ${guides(r.level, r)}<span class="twisty"></span>
+        <span class="kind ${n.kind === 'repo' ? 'k-repo' : 'k-worktree'}">${icon(n.kind === 'repo' ? 'repo' : 'branch')}</span>
+        <span class="label">${esc(n.name)}</span>
+        ${detail ? `<span class="detail">${esc(detail)}</span>` : '<span class="od-fill"></span>'}
+        <span class="trail">${word}${glyph(n.status, live)}</span>
+      </div>`;
+    }
+
+    const open = isOpen(n);
+    const c = counts(n);
+    const trail = open ? '' : summaryChips(c, { all: false });
+    const cls = ['row', stale ? 'is-stale' : ''].filter(Boolean).join(' ');
+    return `<div class="${cls}" ${common} aria-expanded="${open}" aria-label="${esc(`${n.name}, ${ariaSummary(c)}`)}">
+      ${guides(r.level, r)}<span class="twisty">${icon('chevron')}</span>
+      <span class="kind ${n.kind === 'folder' ? 'k-folder' : 'k-repo'}">${icon(n.kind === 'folder' ? 'folder' : 'repo')}</span>
+      <span class="label">${esc(n.name)}</span>
+      <span class="od-fill"></span>
+      <span class="trail">${trail}</span>
+    </div>`;
+  }
+
+  /* ---------- Render ---------- */
+  function render(focusSelected) {
+    buildRows();
+    const navigable = rows.filter((r) => !r.note);
+    if (!navigable.some((r) => r.node.key === state.selected) && navigable.length) {
+      // keep selection reachable: fall back to the nearest visible ancestor, else the first row
+      let n = byKey.get(state.selected);
+      while (n && !navigable.some((r) => r.node === n)) n = n.parent;
+      if (!focusSelected) {
+        // selection stays logically but the tab stop moves
+      }
+      state.tabKey = n ? n.key : navigable[0].node.key;
+    } else {
+      state.tabKey = state.selected;
+    }
+    tree.innerHTML = rows.map((r) => rowHTML(r, !r.note && r.node.key === state.tabKey)).join('');
+    updateChrome();
+    if (focusSelected) {
+      const el = rowEl(state.tabKey);
+      if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+  const rowEl = (key) => tree.querySelector(`.row[data-key="${CSS.escape(key)}"]`);
+
+  function updateChrome() {
+    // expand / collapse all: one control whose icon shows the action it will perform
+    const anyOpen = allParents().some((n) => state.expanded.has(n.key));
+    const label = anyOpen ? 'Collapse all' : 'Expand all';
+    btnToggleAll.innerHTML = icon(anyOpen ? 'collapseAll' : 'expandAll');
+    btnToggleAll.setAttribute('aria-label', label);
+    btnToggleAll.title = label;
+
+    // filter button state + filter line
+    const filtered = state.filter.size < STATUSES.length;
+    $('filterBadge').hidden = !filtered;
+    btnFilter.setAttribute('aria-label', filtered ? `Show worktrees by status (${state.filter.size} of 4 shown)` : 'Show worktrees by status');
+    $('filterLine').hidden = !filtered;
+    if (filtered) {
+      const names = STATUSES.filter((s) => state.filter.has(s)).map((s) => LABEL[s]);
+      $('filterText').innerHTML = names.length
+        ? `Showing <strong>${names.map(esc).join(', ')}</strong>`
+        : 'All statuses hidden';
+    }
+
+    // filter options
+    const totals = { needs: 0, working: 0, done: 0, idle: 0 };
+    hosts.forEach((h) => { const c = counts(h); STATUSES.forEach((s) => { totals[s] += c[s]; }); });
+    filterOpts.querySelectorAll('input[data-status]').forEach((inp) => {
+      inp.checked = state.filter.has(inp.dataset.status);
+    });
+    filterOpts.querySelectorAll('[data-count]').forEach((el) => {
+      el.textContent = totals[el.dataset.count];
+    });
+
+    // attention bar
+    const needs = needsList();
+    $('attn').hidden = needs.length === 0;
+    if (needs.length) {
+      const hostCount = new Set(needs.map((n) => n.host.id)).size;
+      $('attnText').textContent = `${needs.length} worktree${needs.length > 1 ? 's' : ''} need${needs.length > 1 ? '' : 's'} you · ${hostCount} host${hostCount > 1 ? 's' : ''}`;
+      const i = state.attnIndex;
+      const nextLabel = i < 0 ? 'Jump' : `${Math.min(i + 1, needs.length)}/${needs.length}`;
+      $('attnNextText').textContent = nextLabel;
+      $('attnNext').setAttribute('aria-label', 'Go to the next worktree that needs you');
+    }
+
+    // footer + status bar
+    const online = hosts.filter((h) => h.online).length;
+    $('footHosts').textContent = `${hosts.length} hosts · ${online} online`;
+    $('statusHosts').textContent = `${online} of ${hosts.length} hosts online`;
+  }
+
+  function needsList() {
+    return hosts.flatMap((h) => leaves(h)).filter((l) => l.status === 'needs' && l.host.online);
+  }
+
+  /* ---------- Filter popover ---------- */
+  filterOpts.innerHTML = STATUSES.map((s) => `
+    <label class="opt">
+      <input type="checkbox" data-status="${s}" checked />
+      ${glyph(s, false)}
+      <span class="opt-name">${LABEL[s]}</span>
+      <span class="opt-count" data-count="${s}">0</span>
+      <button class="only" type="button" data-only="${s}" aria-label="Show only ${LABEL[s].toLowerCase()}">Only</button>
+    </label>`).join('');
+
+  function openPop() {
+    pop.hidden = false;
+    pop.classList.add('is-entering');
+    btnFilter.setAttribute('aria-expanded', 'true');
+    const first = pop.querySelector('input');
+    if (first) first.focus();
+  }
+  function closePop(returnFocus) {
+    if (pop.hidden) return;
+    pop.hidden = true;
+    pop.classList.remove('is-entering');
+    btnFilter.setAttribute('aria-expanded', 'false');
+    if (returnFocus) btnFilter.focus();
+  }
+  btnFilter.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (pop.hidden) openPop(); else closePop(true);
+  });
+  filterOpts.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[data-status]');
+    if (!inp) return;
+    if (inp.checked) state.filter.add(inp.dataset.status); else state.filter.delete(inp.dataset.status);
+    render(false);
+  });
+  filterOpts.addEventListener('click', (e) => {
+    const only = e.target.closest('[data-only]');
+    if (!only) return;
+    e.preventDefault();
+    state.filter = new Set([only.dataset.only]);
+    render(false);
+  });
+  $('btnShowAll').addEventListener('click', () => {
+    state.filter = new Set(STATUSES);
+    render(false);
+    closePop(true);
+  });
+  $('btnClearFilter').addEventListener('click', () => {
+    state.filter = new Set(STATUSES);
+    render(false);
+    btnFilter.focus();
+  });
+  pop.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); closePop(true); }
+  });
+  document.addEventListener('click', (e) => {
+    if (!pop.hidden && !pop.contains(e.target) && e.target !== btnFilter) closePop(false);
+  });
+
+  /* ---------- Toolbar actions ---------- */
+  search.addEventListener('input', () => {
+    state.query = search.value.trim().toLowerCase();
+    render(false);
+  });
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && search.value) { search.value = ''; state.query = ''; render(false); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); render(true); }
+  });
+
+  btnToggleAll.addEventListener('click', () => {
+    const anyOpen = allParents().some((n) => state.expanded.has(n.key));
+    if (anyOpen) state.expanded.clear();
+    else allParents().forEach((n) => state.expanded.add(n.key));
+    render(false);
+    btnToggleAll.focus();
+  });
+
+  btnRefresh.addEventListener('click', () => {
+    if (btnRefresh.classList.contains('is-spinning')) return;
+    btnRefresh.classList.add('is-spinning');
+    btnRefresh.setAttribute('aria-busy', 'true');
+    $('footUpdated').textContent = 'Updating…';
+    setTimeout(() => {
+      let message = 'Up to date';
+      if (state.refreshed === 0) {
+        // simulated live changes: one agent finishes, another stops to ask for input
+        byKey.get('host:local/~/Documents/Amanotes/AmanotesVault/Chore remove agent kit').status = 'done';
+        const r3 = byKey.get('host:build/~/work/game-studio/bus-jam/kit2-upgrade-r3');
+        r3.status = 'needs';
+        message = 'kit2-upgrade-r3 on build-01 now needs you';
+      }
+      state.refreshed++;
+      btnRefresh.classList.remove('is-spinning');
+      btnRefresh.removeAttribute('aria-busy');
+      $('footUpdated').textContent = 'Updated just now';
+      render(false);
+      toast(message);
+    }, 800);
+  });
+
+  btnSidebar.addEventListener('click', () => {
+    state.sidebarHidden = !state.sidebarHidden;
+    btnSidebar.setAttribute('aria-pressed', String(state.sidebarHidden));
+    const label = state.sidebarHidden ? 'Show Orca sidebar' : 'Hide Orca sidebar';
+    btnSidebar.setAttribute('aria-label', label);
+    btnSidebar.title = label;
+    toast(state.sidebarHidden ? 'Orca sidebar hidden' : 'Orca sidebar shown');
+  });
+
+  /* ---------- Attention bar: cycle through worktrees that need you ---------- */
+  $('attnNext').addEventListener('click', () => {
+    const list = needsList();
+    if (!list.length) return;
+    state.attnIndex = (state.attnIndex + 1) % list.length;
+    const target = list[state.attnIndex];
+    state.filter.add('needs');
+    if (state.query && !textOf(target).includes(state.query)) { state.query = ''; search.value = ''; }
+    let p = target.parent;
+    while (p) { state.expanded.add(p.key); p = p.parent; }
+    state.selected = target.key;
+    render(true);
+  });
+
+  /* ---------- Tree interaction ---------- */
+  function toggle(n) {
+    if (n.kind !== 'host' && isFiltering()) return; // filtered view keeps matching paths open
+    if (state.expanded.has(n.key)) state.expanded.delete(n.key); else state.expanded.add(n.key);
+  }
+  function openWorktree(n) {
+    if (!n.host.online) {
+      toast(`${n.host.name} is offline. Reconnect to open ${n.name}.`);
+      return;
+    }
+    const path = `${n.host.root}/${n.parent.name}/${n.name.toLowerCase().replace(/\s+/g, '-')}`;
+    $('tabTitle').textContent = n.name;
+    $('tabHost').textContent = n.host.name;
+    $('termPath').textContent = path;
+    const p = document.createElement('p');
+    p.className = 'dim';
+    p.textContent = `› opened ${n.name} on ${n.host.name} (${LABEL[n.status].toLowerCase()})`;
+    $('termLog').prepend(p);
+  }
+
+  tree.addEventListener('click', (e) => {
+    const rc = e.target.closest('[data-reconnect]');
+    if (rc) {
+      e.stopPropagation();
+      reconnect(rc.dataset.reconnect);
+      return;
+    }
+    const row = e.target.closest('.row[data-key]');
+    if (!row) return;
+    const n = byKey.get(row.dataset.key);
+    state.selected = n.key;
+    if (isLeaf(n)) openWorktree(n); else toggle(n);
+    render(true);
+  });
+
+  tree.addEventListener('keydown', (e) => {
+    if (e.target.closest('[data-reconnect]')) return;
+    const nav = rows.filter((r) => !r.note).map((r) => r.node);
+    if (!nav.length) return;
+    let i = nav.findIndex((n) => n.key === state.tabKey);
+    if (i < 0) i = 0;
+    const cur = nav[i];
+    let handled = true;
+    switch (e.key) {
+      case 'ArrowDown': state.selected = nav[Math.min(i + 1, nav.length - 1)].key; break;
+      case 'ArrowUp':
+        if (i === 0) { search.focus(); return; }
+        state.selected = nav[i - 1].key; break;
+      case 'Home': state.selected = nav[0].key; break;
+      case 'End': state.selected = nav[nav.length - 1].key; break;
+      case 'ArrowRight':
+        if (!isLeaf(cur)) {
+          if (!isOpen(cur)) { state.expanded.add(cur.key); state.selected = cur.key; }
+          else if (nav[i + 1] && nav[i + 1].parent === cur) state.selected = nav[i + 1].key;
+        }
+        break;
+      case 'ArrowLeft':
+        if (!isLeaf(cur) && isOpen(cur) && (cur.kind === 'host' || !isFiltering())) { state.expanded.delete(cur.key); state.selected = cur.key; }
+        else if (cur.parent) state.selected = cur.parent.key;
+        break;
+      case 'Enter':
+      case ' ':
+        state.selected = cur.key;
+        if (isLeaf(cur)) openWorktree(cur); else toggle(cur);
+        break;
+      default: handled = false;
+    }
+    if (handled) { e.preventDefault(); render(true); }
+  });
+
+  function reconnect(id) {
+    const h = hosts.find((x) => x.id === id);
+    if (!h || h.connecting) return;
+    h.connecting = true;
+    render(false);
+    setTimeout(() => {
+      h.connecting = false;
+      h.online = true;
+      h.meta = 'ssh · 41 ms';
+      state.expanded.add(h.key);
+      state.selected = h.key;
+      render(true);
+      toast(`${h.name} reconnected`);
+    }, 1200);
+  }
+
+  /* ---------- Toast ---------- */
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('toast');
+    t.hidden = true;
+    t.textContent = msg;
+    void t.offsetWidth;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  /* ---------- Theme ---------- */
+  function setTheme(dark) {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    btnTheme.innerHTML = icon(dark ? 'sun' : 'moon');
+    const label = dark ? 'Switch to light theme' : 'Switch to dark theme';
+    btnTheme.setAttribute('aria-label', label);
+    btnTheme.title = label;
+  }
+  let dark = false;
+  try { dark = window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (_) { dark = false; }
+  setTheme(dark);
+  btnTheme.addEventListener('click', () => { dark = !dark; setTheme(dark); });
+
+  /* ---------- Global shortcuts ---------- */
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !pop.hidden) closePop(true);
+  });
+
+  render(false);
+})();
+</script>
+</body>
+</html>
