@@ -86,7 +86,7 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 
 1. Live shape of `workspace.list {includeStatus}` (does it reject the newer states?).
 2. Whether `agent.status.changed` fires for SSH hosts (paired servers: assume not, poll).
-3. ~~Opening a paired-server worktree into this window~~: answered above (it opens in the server's window).
+3. ~~Opening a paired-server worktree into this window~~: answered above and in the next section: no plugin-reachable path exists.
 
 ## How Orca itself buckets agent states (read from the app bundle, Orca 1.4.284)
 
@@ -98,3 +98,31 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 - Agent Dashboard: a row's `bucket` is `attention` only for dot state `blocked`/`waiting`; `working` and
   `monitoring` are `working`; `done` is `done` while unseen, else `idle`.
 - So Orca asks the user for attention only on `blocked`/`waiting`/`permission`. Pulse Tree mirrors that.
+
+## Opening a paired-server worktree in this window (searched 2026-12-01, Orca 1.4.284, host API 1.10)
+
+Result: **no supported path.** Pulse Tree keeps `worktree activate --environment` plus the notification.
+
+How Orca's own window does it: its renderer is itself a client of the paired server and holds that
+server's worktrees in its own store under an `executionHostId` of `runtime:<environmentId>`. Clicking one
+runs the renderer's `activateAndRevealWorktree(id, {executionHostId})`, which switches the window's active
+workspace locally and tells the server `worktree.activate {navigation:"caller", notifyClients:false}` so the
+server does not open its own window. That code lives in the renderer; a plugin cannot call it.
+
+What a plugin can reach, and what each did (live, against 172.16.1.30, "Open knowledge command"):
+
+| Candidate | Result |
+| --- | --- |
+| `workspace.list` (host API) | Only this runtime's 83 worktrees, every `hostId` is `local`. No `runtime:…` row, though the typings allow one. |
+| `workspace.open {workspaceId}` with the server's `identity:wt2:local:<key>` and with `<repoId>::<path>` | `action_failed: no workspace has this id`. It calls the local runtime's `worktree.activate`, which does not know the server's worktrees. |
+| `terminal.focus {terminalId}` with a handle from `orca terminal list --environment` | `action_failed: no live terminal has this id`. Handles belong to the server that issued them. |
+| `commands.run` | A fixed list of sidebar toggles and history back/forward; nothing opens a worktree. |
+| `orca worktree activate --environment X --worktree identity:…` | Works, but the CLI sends `navigation:"host"`: the server opens it in **its own** window (`hostWindow:"requested"`). |
+| `orca terminal switch/focus --environment X` | Also hardcodes `navigation:"host"`. |
+| `orca file open --focus --environment X` | `navigation:"all"`; the CLI's own comment says it "moves only the host window, preserving paired viewers". Without `--focus` it is `caller`, which leaves views unchanged. |
+| `orca environment`, `orca host`, `orca open` | No window, attach, connect or focus subcommand (see Section B). |
+| `orca://` deep links via `shell.openExternal` | The app registers `pair`, `plugins`, `bot`, `skills/share` and `bots/share` only; none opens a worktree. |
+| Raw RPC to the server with `navigation:"clients"` | Not attempted: the CLI cannot send it, it would need the pairing credentials from Orca's environment store, and nothing shows this window would react to the event. |
+
+If Orca later adds `runtime:` rows to `workspace.list` (the typings already name the host id), `workspace.open`
+with that row's id is the thing to try first; re-check after each Orca update.
