@@ -278,8 +278,9 @@ These settle §8 and override earlier sections where they differ.
    its own because of status; there is no "focus" mode and no "attention-worthy" set. Amber is for
    `needs` only.
 2. **Done** = an agent finished and the worktree is unread, as Orca does it; reading turns it `idle`.
-3. **Status mapping** is the table in `data-findings.md`: `failed` and `interrupted` count as `needs`,
-   `unconfirmed` as `idle`.
+3. **Status mapping** is the table in `data-findings.md`: only `blocked`/`waiting`/`permission` count as
+   `needs`; `failed`, `interrupted` and `unconfirmed` are `idle` (or `done` while unread), as in Orca (amended
+   after the owner's live test: an Esc-cancelled agent showed Needs you while Orca showed `active`).
 4. **Host order:** local first, then by name; stable, never reordered by status. The host level always
    renders, even with one host. An SSH host that is not connected and has no worktrees still shows,
    as a collapsed offline host.

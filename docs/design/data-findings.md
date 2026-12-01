@@ -77,13 +77,24 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 
 | Status | Source |
 | --- | --- |
-| `needs` | any agent `blocked` / `waiting`; roll-up `permission`, `failed`, `interrupted` |
+| `needs` | any agent (or subagent) `blocked` / `waiting`; roll-up `permission`. Nothing else: Orca's Agent Dashboard buckets only `blocked`/`waiting` as `attention`, and its sidebar draws `failed` as a red dot and `interrupted` as a grey dot, not as attention |
 | `working` | any agent (or subagent) `working`; roll-up `working` |
 | `done` | an agent `done` and the worktree `unread` |
-| `idle` | everything else, including `unconfirmed`, `active`, `inactive`, no agents |
+| `idle` | everything else, including `failed`, `interrupted`, `unconfirmed`, `monitoring`, `active`, `inactive`, no agents, and a finished agent that is already read. An agent the user stopped with Esc is `state:"done"`, `interrupted:true`, `mainAgent.outcome:"cancellation"` and the worktree's roll-up stays `active`: it is `done` while unread, else `idle` |
 
 ## Open, to verify live in a dev plugin
 
 1. Live shape of `workspace.list {includeStatus}` (does it reject the newer states?).
 2. Whether `agent.status.changed` fires for SSH hosts (paired servers: assume not, poll).
 3. ~~Opening a paired-server worktree into this window~~: answered above (it opens in the server's window).
+
+## How Orca itself buckets agent states (read from the app bundle, Orca 1.4.284)
+
+- Main process (`runtime-worktree-agent-rows`): the roll-up is `permission` when any agent is `blocked` or
+  `waiting`; then `failed`, `working`, `monitoring`, `unconfirmed`, `interrupted`, `done`, else the stored
+  status (`active` / `inactive`). `interrupted`/`failed` here come from the agent's own outcome.
+- Sidebar `StatusIndicator`: `permission` gets the attention icon; `failed` a red dot; `interrupted` a grey
+  dot; `working`/`monitoring` a spinner; `done`/`active` green.
+- Agent Dashboard: a row's `bucket` is `attention` only for dot state `blocked`/`waiting`; `working` and
+  `monitoring` are `working`; `done` is `done` while unseen, else `idle`.
+- So Orca asks the user for attention only on `blocked`/`waiting`/`permission`. Pulse Tree mirrors that.

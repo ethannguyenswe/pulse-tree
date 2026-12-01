@@ -59,7 +59,7 @@ function reach(environment: string | null): string[] {
 
 /**
  * Agent status per worktree from `orca worktree ps`: one call, every worktree, with each agent's state,
- * when it began, and the unread mark. (`orca agent list` lacks the start time and the interrupted flag.)
+ * when it began, and the unread mark. (`orca agent list` lacks the start time.)
  * Null when it cannot be read, so the tree still loads and the panel hides its status controls.
  */
 async function loadStatus(

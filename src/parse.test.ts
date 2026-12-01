@@ -3,22 +3,53 @@ import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRo
 
 const NOW = 1_800_000_000_000
 
-function agent(state: string | null, since: number | null = NOW - 60_000, interrupted = false): AgentReport {
-  return { state, interrupted, since }
+function agent(state: string | null, since: number | null = NOW - 60_000): AgentReport {
+  return { state, since }
 }
 
 function report(agents: AgentReport[], fields: Partial<StatusReport> = {}): StatusReport {
   return { rollup: 'active', unread: false, lastActivityAt: null, agents, ...fields }
 }
 
-test('blocked, waiting, permission, failed and interrupted all mean needs you', () => {
-  for (const state of ['blocked', 'waiting', 'permission', 'failed', 'interrupted']) {
+test('only what Orca says is waiting for the user means needs you: blocked, waiting, permission', () => {
+  for (const state of ['blocked', 'waiting', 'permission']) {
     assert.equal(mapStatus(report([agent(state)])).status, 'needs')
   }
-  assert.equal(mapStatus(report([agent('done', NOW, true)], { unread: true })).status, 'needs')
-  for (const rollup of ['permission', 'failed', 'interrupted']) {
-    assert.equal(mapStatus(report([], { rollup })).status, 'needs')
+  assert.equal(mapStatus(report([], { rollup: 'permission' })).status, 'needs')
+})
+
+test('failed and interrupted are not needs you: Orca draws them as a red and a grey dot, not as attention', () => {
+  for (const state of ['failed', 'interrupted']) {
+    assert.equal(mapStatus(report([agent(state)])).status, 'idle')
+    assert.equal(mapStatus(report([], { rollup: state })).status, 'idle')
   }
+  assert.equal(mapStatus(report([agent('done')], { rollup: 'failed', unread: true })).status, 'done')
+})
+
+test('a worktree whose only agent was cancelled with Esc is idle, as Orca shows it active', () => {
+  // The shape `orca worktree ps` gave for "Open knowledge command" on a paired server.
+  const read = (unread: boolean) =>
+    parseStatusRow({
+      worktreeId: 'r::/p',
+      status: 'active',
+      sidebarStatus: 'active',
+      unread,
+      lastActivityAt: 1794029555613,
+      agents: [
+        {
+          state: 'done',
+          interrupted: true,
+          stateStartedAt: 1794029555603,
+          mainAgent: { state: 'done', outcome: 'cancellation', stateStartedAt: 1794029555603 }
+        }
+      ]
+    })
+  const idle = read(false)
+  if (!idle) throw new Error('row did not parse')
+  assert.deepEqual(mapStatus(idle.report), { status: 'idle', since: 1794029555603 })
+  const unseen = read(true)
+  if (!unseen) throw new Error('row did not parse')
+  assert.equal(mapStatus(unseen.report).status, 'done')
 })
 
 test('the most urgent agent wins: needs, then working, then done, then idle', () => {
@@ -85,9 +116,9 @@ test('a ps row is read defensively, subagents included', () => {
       unread: true,
       lastActivityAt: 99,
       agents: [
-        { state: 'working', interrupted: false, since: 20 },
-        { state: 'blocked', interrupted: false, since: 30 },
-        { state: 'done', interrupted: true, since: 1 }
+        { state: 'working', since: 20 },
+        { state: 'blocked', since: 30 },
+        { state: 'done', since: 1 }
       ]
     }
   })

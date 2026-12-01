@@ -186,7 +186,6 @@ export function fromHostWorkspaces(workspaces: readonly HostWorkspace[]): {
 /** One agent (or subagent) of a worktree, as `orca worktree ps` reports it. */
 export interface AgentReport {
   readonly state: string | null
-  readonly interrupted: boolean
   /** When it entered `state` (ms). */
   readonly since: number | null
 }
@@ -211,7 +210,7 @@ function parseAgent(value: unknown): AgentReport | null {
   const main = isObject(value.mainAgent) ? value.mainAgent : null
   const since =
     (main && main.state === state ? time(main.stateStartedAt) : null) ?? time(value.stateStartedAt) ?? time(value.updatedAt)
-  return { state, interrupted: bool(value.interrupted), since }
+  return { state, since }
 }
 
 /** The agents of a `ps` row, subagents included; entries that are not objects are dropped. */
@@ -241,12 +240,18 @@ export function parseStatusRow(value: unknown): { id: string; report: StatusRepo
   }
 }
 
-const NEEDS_STATES = new Set(['blocked', 'waiting', 'permission', 'failed', 'interrupted'])
+/**
+ * What Orca itself treats as waiting for the user: an agent `blocked` or `waiting` (its Agent Dashboard's
+ * `attention` bucket) and the roll-up `permission` those produce. `failed` and `interrupted` are drawn by its
+ * sidebar as a red and a grey dot, not as attention, and an agent the user stopped with Esc is `done` with
+ * `interrupted: true`, so none of them count here.
+ */
+const NEEDS_STATES = new Set(['blocked', 'waiting', 'permission'])
 
 function needsYou(report: StatusReport): boolean {
   return (
     (report.rollup !== null && NEEDS_STATES.has(report.rollup)) ||
-    report.agents.some((agent) => agent.interrupted || (agent.state !== null && NEEDS_STATES.has(agent.state)))
+    report.agents.some((agent) => agent.state !== null && NEEDS_STATES.has(agent.state))
   )
 }
 
@@ -263,7 +268,7 @@ function earliest(times: readonly (number | null)[]): number | null {
 export function mapStatus(report: StatusReport): { status: WorktreeStatus; since: number | null } {
   const inState = (match: (agent: AgentReport) => boolean): number | null => earliest(report.agents.filter(match).map((a) => a.since))
   if (needsYou(report)) {
-    const since = inState((agent) => agent.interrupted || (agent.state !== null && NEEDS_STATES.has(agent.state)))
+    const since = inState((agent) => agent.state !== null && NEEDS_STATES.has(agent.state))
     return { status: 'needs', since: since ?? report.lastActivityAt }
   }
   if (report.rollup === 'working' || report.agents.some((agent) => agent.state === 'working')) {

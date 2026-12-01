@@ -11,7 +11,7 @@ _Avoid_: repo (in user-facing text)
 
 **Agent status**: What a Worktree's agents need from the user, taken from its most urgent agent. Exactly one of Needs you, Working, Done, Idle.
 
-**Needs you**: An agent in the Worktree is blocked on the user: a permission prompt, a question, a failure or an interruption. The only status shown in amber.
+**Needs you**: An agent in the Worktree is blocked on the user: Orca itself says it is waiting for the user: an agent `blocked` or `waiting` (a permission prompt, a question). A failed or interrupted agent is not Needs you, as in Orca. The only status shown in amber.
 _Avoid_: blocked, waiting, attention
 
 **Working**: An agent in the Worktree is running.
