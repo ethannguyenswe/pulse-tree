@@ -1,10 +1,12 @@
-# Better Project Tree for Orca
+# Pulse Tree for Orca
+
+> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Goals: multiple Orca hosts, per-workspace status (idle / working / needs you) shown as coloured dots, and a left-panel alternative.
 
 把 Orca 的项目和工作区画成 VS Code 资源管理器那样的树：每一层缩进，竖线辅助线串起同一层级，上下级一眼分清。
 
 Your Orca projects and workspaces as a VS Code-style explorer tree, with indent guides that make every level easy to follow.
 
-<img src="docs/screenshot.png" width="350" alt="Better Project Tree panel: ~/Desktop/esheep, then audio with seven repositories, each level joined by a vertical indent guide">
+<img src="docs/screenshot.png" width="350" alt="Pulse Tree panel: ~/Desktop/esheep, then audio with seven repositories, each level joined by a vertical indent guide">
 
 ## 功能
 
@@ -24,10 +26,10 @@ Your Orca projects and workspaces as a VS Code-style explorer tree, with indent 
 需要 Orca 1.4.248 或更高版本。
 
 ```sh
-orca plugin install woodfishhhh/better-project-tree
+orca plugin install ethannguyenswe/pulse-tree
 ```
 
-Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` 再执行一次。装好后，在右侧边栏的活动栏里点文件夹图标「Better Project Tree」。
+Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` 再执行一次。装好后，在右侧边栏的活动栏里点文件夹图标「Pulse Tree」。
 
 ## 权限说明
 

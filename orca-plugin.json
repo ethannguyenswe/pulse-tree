@@ -1,16 +1,16 @@
 {
   "manifestVersion": 2,
-  "id": "better-project-tree",
-  "name": "Better Project Tree",
+  "id": "pulse-tree",
+  "name": "Pulse Tree",
   "version": "0.2.0",
   "description": "Your Orca projects and workspaces as a VS Code-style tree, with indent guides that make every level easy to follow.",
   "author": {
-    "name": "woodfishhhh",
-    "url": "https://github.com/woodfishhhh"
+    "name": "ethannguyenswe",
+    "url": "https://github.com/ethannguyenswe"
   },
   "license": "MIT",
-  "repository": "https://github.com/woodfishhhh/better-project-tree",
-  "homepage": "https://github.com/woodfishhhh/better-project-tree",
+  "repository": "https://github.com/ethannguyenswe/pulse-tree",
+  "homepage": "https://github.com/ethannguyenswe/pulse-tree",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -20,8 +20,8 @@
   "contributes": {
     "panels": [
       {
-        "id": "better-project-tree",
-        "title": "Better Project Tree",
+        "id": "pulse-tree",
+        "title": "Pulse Tree",
         "icon": "folder",
         "entry": "src/panel/main.ts",
         "ui": "html"
