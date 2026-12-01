@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "pulse-tree",
   "name": "Pulse Tree",
-  "version": "0.2.0",
-  "description": "Your Orca projects and workspaces as a VS Code-style tree, with indent guides that make every level easy to follow.",
+  "version": "0.3.0",
+  "description": "Every Orca host and its projects and worktrees as a VS Code-style tree, with indent guides and each worktree's agent status (needs you, working, done, idle).",
   "author": {
     "name": "ethannguyenswe",
     "url": "https://github.com/ethannguyenswe"

@@ -1,6 +1,6 @@
 # Pulse Tree for Orca
 
-> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Goals: multiple Orca hosts, per-workspace status (idle / working / needs you) shown as coloured dots, and a left-panel alternative.
+> Fork of [woodfishhhh/better-project-tree](https://github.com/woodfishhhh/better-project-tree) (MIT). Delivered: every Orca host (this machine, SSH targets, paired servers) in one tree, per-worktree agent status (needs you / working / done / idle) with a status filter and a "needs you" bar, and a left-panel alternative (a button hides Orca's own sidebar).
 
 把 Orca 的项目和工作区画成 VS Code 资源管理器那样的树：每一层缩进，竖线辅助线串起同一层级，上下级一眼分清。
 
@@ -14,7 +14,13 @@ Your Orca projects and workspaces as a VS Code-style explorer tree, with indent 
 - **缩进辅助线**：每一层一条竖线；选中行所在的那一层辅助线会加深。
 - **工作区层级**：一个项目只有一个工作区时，项目就是一行，点一下直接打开，分支名写在旁边；有多个工作区时展开成子行，主工作区排第一，子工作区挂在父工作区下面。
 - **当前工作区高亮**：在 Orca 里切换工作区后，树会自动展开并高亮它。
-- **未读标记**：有未读的工作区（或折叠起来的父节点）右侧显示一个小圆点。
+- **主机**：本机、SSH 主机和已配对的 Orca 服务器（paired server）各占一行，显示在线/离线和各状态的数量汇总；本机排第一，其余按名称排序。离线的主机仍可浏览，工作区显示它离线前的最后已知状态（变灰，不计入「需要你处理」）。
+- **智能体状态**：每个工作区有一列状态符号，形状各不相同，不只靠颜色区分：实心点 = 需要你处理，转动的圆环 = 运行中，对勾 = 已完成，空心圆 = 空闲。一个工作区的状态取自它最紧急的智能体。
+- **需要你处理**：只有这个状态用琥珀色，整行高亮；顶部的提醒栏统计有多少个工作区需要你处理，点「跳转」直接定位到下一个。离线主机不计入。
+- **状态筛选**：工具栏的筛选按钮按状态显示工作区（需要你处理 / 运行中 / 已完成 / 空闲），也可以「仅此项」。除此之外，状态不会让树自动展开或折叠。
+- **实时更新**：本机和 SSH 主机靠事件（`agent.status.changed`、工作区的创建/删除/变化）即时刷新；已配对的服务器没有事件，面板可见时每 5 秒查询一次，隐藏时停止。更新只替换变化的部分，滚动位置、选中项和折叠状态都不动。
+- **展开/折叠**：工具栏一个按钮切换「全部展开」和「全部折叠」。
+- **未读标记**：只在拿不到智能体状态时才用——有未读的工作区（或折叠起来的父节点）右侧显示一个小圆点；有状态时，「已完成」就是未读。
 - **键盘操作**：↑↓ 移动，← 折叠或跳到上级，→ 展开或进入第一个子项，Enter / 空格 打开，Home / End 跳到首尾。
 - **筛选**：在顶部输入框里输入文字，匹配项连同它们的上级目录都会显示出来。
 - **收起原侧边栏**：工具栏最右边的按钮可以显示或隐藏 Orca 自带的左侧边栏，用这棵树替代它。
@@ -35,13 +41,16 @@ Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` �
 
 | 权限 | 用途 |
 | --- | --- |
-| `trusted-worker` | worker 调用本机的 `orca` 命令行（`orca repo list`、`orca worktree list`），读出项目名、子工作区和未读状态 |
+| `trusted-worker` | worker 调用本机的 `orca` 命令行：`orca host list`（主机）、`orca repo list`、`orca worktree list`（项目和工作区）、`orca worktree ps`（智能体状态），对已配对的服务器加 `--environment <名称>`；打开服务器上的工作区时用 `orca worktree activate --environment <名称>`；`orca status --environment` 判断服务器是否在线 |
 | `workspace:read` | 列出工作区，并接收工作区创建、删除、切换的事件 |
+| `agent:read` | 读取智能体状态，并接收 `agent.status.changed` 事件 |
 | `workspace:write` | 点击时打开工作区；显示或隐藏左侧边栏 |
 | `storage:own` | 保存哪些节点是折叠的、各行的背景色 |
 | `notifications:show` | 打开工作区失败时弹出提示 |
 
-如果找不到 `orca` 命令行，插件会退回到插件 API 的 `workspace.list`。这时树照样能显示，但看不到子工作区和未读标记，面板底部会写明这一点。
+如果找不到 `orca` 命令行，插件会退回到插件 API 的 `workspace.list`。这时树照样能显示，但看不到子工作区、未读标记、智能体状态和其他主机，面板底部会写明这一点。
+
+在已配对的服务器上点开一个工作区，会在那台服务器自己的 Orca 窗口里打开，不会在当前窗口打开。Orca 没有重新连接主机的命令，所以面板上没有「重新连接」按钮。
 
 ## 为什么放在右侧
 
@@ -91,13 +100,16 @@ orca plugin validate .
 | 文件 | 内容 |
 | --- | --- |
 | `src/worker.ts` | worker 入口：`tree.load`、`tree.open`、`sidebar.toggle` |
-| `src/source.ts` | 读取数据：优先用 `orca` 命令行，失败时退回到 `workspace.list` |
-| `src/parse.ts` | 校验命令行和宿主返回的 JSON |
+| `src/source.ts` | 读取数据：优先用 `orca` 命令行（主机、工作区、智能体状态、已配对服务器的轮询和打开），失败时退回到 `workspace.list` |
+| `src/hosts.ts` | 纯函数：把工作区按主机分开，离线主机用最后已知数据 |
+| `src/parse.ts` | 校验命令行和宿主返回的 JSON（含智能体状态的归类） |
+| `src/types.ts`, `src/protocol.ts` | 共用类型，以及 worker 和面板之间的消息 |
 | `src/tree.ts` | 纯函数：把项目和工作区列表组装成目录树 |
 | `src/panel/rows.ts` | 纯函数：可见行、筛选、辅助线高亮、键盘导航、背景色继承 |
 | `src/panel/main.ts` | 面板入口：状态、事件、输入 |
-| `src/panel/view.ts`, `style.ts`, `icons.ts` | DOM 渲染、样式、图标 |
+| `src/panel/view.ts`, `style.ts`, `icons.ts` | DOM 渲染、样式、图标（含状态符号） |
 | `src/panel/colorMenu.ts` | 右键的背景色菜单 |
+| `src/panel/i18n.ts` | 面板文字（英文和中文） |
 
 ## License
 
