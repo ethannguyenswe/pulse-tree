@@ -1,0 +1,80 @@
+<!doctype html>
+<!-- Frames for the Orca plugin page (cover + screenshots in orca-plugin.json). Rendered by store.sh in headless Chrome:
+     page.html#cover | #tree | #scope. Dev only; the plugin never loads this. -->
+<meta charset="utf-8">
+<style>
+  :root { --ink: #1f2328; --muted: #656d76; --amber: #b45309; --amber-bg: #fdf0dd; --bg: #f6f1e9; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; color: var(--ink);
+    background: radial-gradient(120% 90% at 85% 10%, #fff7e8 0%, var(--bg) 55%, #efe7da 100%);
+    display: grid; align-items: center;
+  }
+  .frame { display: none; width: 100%; height: 100%; padding: 6vh 6vw; align-items: center; gap: 5vw; }
+  body[data-view="cover"] #cover, body[data-view="tree"] #tree, body[data-view="scope"] #scope { display: flex; }
+  .copy { flex: 1 1 0; min-width: 0; }
+  .kicker { font-size: 1.6vw; letter-spacing: .12em; text-transform: uppercase; color: var(--amber); font-weight: 700; }
+  h1 { font-size: 5.6vw; line-height: 1.02; margin: 1.2vw 0 1.6vw; letter-spacing: -.02em; }
+  h2 { font-size: 3.4vw; line-height: 1.1; margin: 1vw 0 1.6vw; letter-spacing: -.015em; }
+  p { font-size: 1.9vw; line-height: 1.4; color: var(--muted); }
+  ul { list-style: none; padding: 0; margin-top: 2vw; display: grid; gap: 1vw; }
+  li { font-size: 1.7vw; line-height: 1.35; padding-left: 2.2vw; position: relative; }
+  li::before { content: ""; position: absolute; left: 0; top: .55em; width: .9vw; height: .9vw; border-radius: 50%; background: var(--amber); }
+  .shots { display: flex; align-items: center; justify-content: center; gap: 2.2vw; height: 100%; }
+  img { display: block; height: auto; border-radius: 1.1vw; background: #fff;
+        box-shadow: 0 0 0 1px rgba(31,35,40,.08), 0 1.6vw 4vw rgba(70,50,20,.22); }
+  #cover .copy h1 { font-size: 5vw; }
+  #cover .copy p { font-size: 1.6vw; }
+  #cover .stack { flex: 0 0 40vw; position: relative; height: 82vh; }
+  #cover .stack img { position: absolute; width: auto; }
+  #cover .stack .a { left: 0; top: 0; height: 80vh; }
+  #cover .stack .b { right: 0; bottom: 0; height: 38vh; }
+  #tree img { width: 20vw; max-height: 88vh; width: auto; height: 88vh; }
+  #scope img { height: 62vh; width: auto; }
+  .pill { display: inline-block; background: var(--amber-bg); color: var(--amber); border-radius: 99px; padding: .3em .9em;
+          font-size: 1.5vw; font-weight: 700; margin-top: 1.6vw; }
+</style>
+
+<section class="frame" id="cover">
+  <div class="copy">
+    <div class="kicker">Orca plugin</div>
+    <h1>Pulse Tree</h1>
+    <p>Every Orca host, its projects and worktrees as one tree, with each agent's status at a glance.</p>
+    <span class="pill">needs you · working · done · idle</span>
+  </div>
+  <div class="stack">
+    <img class="a" src="../../screenshot.png" alt="">
+    <img class="b" src="../../screenshot-scope.png" alt="">
+  </div>
+</section>
+
+<section class="frame" id="tree">
+  <div class="copy">
+    <div class="kicker">One tree</div>
+    <h2>Every host, project and worktree</h2>
+    <p>Your MacBook, paired servers and SSH hosts side by side, with a colored glyph for each worktree's agent.</p>
+    <ul>
+      <li>Status chips count what needs you, what is working, done and idle</li>
+      <li>One bar jumps to the next worktree waiting on you</li>
+      <li>Indent guides keep deep projects readable</li>
+    </ul>
+  </div>
+  <div class="shots"><img src="../../screenshot.png" alt=""></div>
+</section>
+
+<section class="frame" id="scope">
+  <div class="copy">
+    <div class="kicker">Host scope</div>
+    <h2>Triage one host in one click</h2>
+    <p>Click a status count on a host to see only those worktrees as a flat list, then mark them all seen.</p>
+    <ul>
+      <li>Flat list with project, age and agent glyph</li>
+      <li>"Mark all seen" clears a finished batch</li>
+      <li>Other hosts stay collapsed, one click away</li>
+    </ul>
+  </div>
+  <div class="shots"><img src="../../screenshot-scope.png" alt=""></div>
+</section>
+
+<script>document.body.dataset.view = location.hash.slice(1) || "cover";</script>

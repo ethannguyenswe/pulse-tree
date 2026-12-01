@@ -109,7 +109,7 @@ orca plugin validate .
 orca plugin shot local.pulse-tree --width 360 --out shot.png   # capture the panel as Orca draws it (with your own data)
 ```
 
-The README screenshots are not from a real machine: `docs/dev/screenshots/` renders this repo's panel code in headless Chrome against made-up sample data (`MacBook`, `build-01`, `build-02`, `github-personal`), so no real host names or addresses appear. `docs/dev/screenshots/shoot.sh` rebuilds both PNGs (needs Google Chrome and `npx`); nothing of it is loaded by the plugin.
+The README screenshots are not from a real machine: `docs/dev/screenshots/` renders this repo's panel code in headless Chrome against made-up sample data (`MacBook`, `build-01`, `build-02`, `github-personal`), so no real host names or addresses appear. `docs/dev/screenshots/shoot.sh` rebuilds both PNGs (needs Google Chrome and `npx`); nothing of it is loaded by the plugin. `docs/dev/screenshots/store.sh` composes those two PNGs into `images/` (the cover and screenshots that `orca-plugin.json` gives the Orca plugin page).
 
 Terms (Host, Worktree, Agent session, Agent status, Needs you, Done, …) are defined in [GLOSSARY.md](GLOSSARY.md). The design is in [docs/design/multi-host-spec.md](docs/design/multi-host-spec.md), with the data the design rests on in [docs/design/data-findings.md](docs/design/data-findings.md).
 

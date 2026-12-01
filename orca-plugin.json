@@ -2,13 +2,29 @@
   "manifestVersion": 2,
   "id": "pulse-tree",
   "name": "Pulse Tree",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Every Orca host and its projects and worktrees as a VS Code-style tree, with indent guides and each worktree's agent status (needs you, working, done, idle).",
   "author": {
     "name": "ethannguyenswe",
     "url": "https://github.com/ethannguyenswe"
   },
   "license": "MIT",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Pulse Tree: a tree of Orca hosts, projects and worktrees with each agent's status, next to the host scope view"
+  },
+  "screenshots": [
+    {
+      "path": "images/screenshot-tree.png",
+      "alt": "The Pulse Tree panel with a MacBook host expanded into projects and worktrees, status chips, and a bar saying two worktrees need you",
+      "caption": "Every host, project and worktree in one tree"
+    },
+    {
+      "path": "images/screenshot-scope.png",
+      "alt": "The Pulse Tree panel scoped to the build-01 host, showing its three done worktrees as a flat list with a Mark all seen button",
+      "caption": "Triage one host in one click"
+    }
+  ],
   "repository": "https://github.com/ethannguyenswe/pulse-tree",
   "homepage": "https://github.com/ethannguyenswe/pulse-tree",
   "engines": {
