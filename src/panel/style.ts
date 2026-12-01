@@ -17,10 +17,21 @@ export function guideOffset(level: number): number {
 export const CSS = `
 :root {
   color-scheme: light dark;
-  /* Structural icon hues: soft, and clear of the amber / blue / green that Phase 2 reserves for status. */
+  /* Structural icon hues: soft, and clear of the amber / blue / green reserved for status. */
   --ic-folder: #a5814f;
   --ic-repo: #3f8a92;
   --ic-worktree: #8573c2;
+  /* Agent status. Amber is for "needs you" only. */
+  --st-needs: #d97706;
+  --st-needs-text: #a14a04;
+  --st-needs-tint: rgba(217, 119, 6, 0.09);
+  --st-needs-strong: rgba(217, 119, 6, 0.18);
+  --st-working: #2563eb;
+  --st-done: #15803d;
+  --st-idle: #8c8c8c;
+  /* Host connection dots, for the host rows of a later phase. */
+  --host-online: #16a34a;
+  --host-offline: #9a9a9a;
 }
 /* Orca tells the panel its theme with a light/dark class on <html>; prefers-color-scheme only
    follows the operating system, which can differ from Orca's own theme. */
@@ -28,6 +39,15 @@ export const CSS = `
   --ic-folder: #cfae7e;
   --ic-repo: #78bcc2;
   --ic-worktree: #ab9de6;
+  --st-needs: #f59e0b;
+  --st-needs-text: #fbbf24;
+  --st-needs-tint: rgba(245, 158, 11, 0.12);
+  --st-needs-strong: rgba(245, 158, 11, 0.22);
+  --st-working: #60a5fa;
+  --st-done: #4ade80;
+  --st-idle: #8f8f8f;
+  --host-online: #4ade80;
+  --host-offline: #777777;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -74,7 +94,21 @@ body {
 }
 .tool:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .tool:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: -2px; }
+.tool { position: relative; }
+.tool[hidden], .attention[hidden], .showing[hidden], .popover[hidden] { display: none; }
 .tool svg { width: 16px; height: 16px; }
+.tool .badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--orca-primary);
+  box-shadow: 0 0 0 1.5px var(--orca-background);
+}
+.tool .badge[hidden] { display: none; }
+.tool[aria-expanded='true'] { background: var(--orca-accent); color: var(--orca-accent-foreground); }
 .tool.is-spinning svg { animation: spin 700ms linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -144,6 +178,142 @@ body {
   font-size: 12px;
 }
 .row.current .detail { color: inherit; opacity: 0.75; }
+/* "Needs you" is the only status that tints a row, and it overrides a user colour on that row alone. */
+.row.needs { background: var(--st-needs-tint); }
+.row.needs:hover, .row.needs.selected, .row.needs.current { background: var(--st-needs-strong); }
+.row.needs.current { color: var(--orca-foreground); }
+.row.needs .label { font-weight: 600; }
+.status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 12px;
+  color: var(--orca-muted-foreground);
+}
+.row.current .status { color: inherit; }
+.status .age { font-variant-numeric: tabular-nums; }
+.status .needs-text { color: var(--st-needs-text); font-weight: 700; }
+.glyph {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+}
+.glyph svg { width: 12px; height: 12px; stroke: currentColor; }
+.g-needs::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-needs);
+}
+.g-needs::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--st-needs);
+  opacity: 0;
+}
+.status .g-needs::after { animation: pulse 1.8s ease-out infinite; }
+.g-working { color: var(--st-working); }
+.g-working .track { opacity: 0.25; }
+.g-working svg { animation: spin 1s linear infinite; }
+.g-done { color: var(--st-done); }
+.g-idle::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--st-idle);
+  border-radius: 50%;
+}
+@keyframes pulse {
+  from { transform: scale(0.6); opacity: 0.5; }
+  to { transform: scale(1.6); opacity: 0; }
+}
+.chips { flex: none; display: flex; gap: 4px; margin-left: auto; padding-left: 8px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--orca-muted-foreground);
+}
+.chip.needs { padding: 0 6px; background: var(--st-needs-strong); color: var(--st-needs-text); font-weight: 700; }
+.row.current .chip:not(.needs) { color: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  .status .g-needs::after, .g-working svg { animation: none; }
+}
+.attention {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 4px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 5px;
+  background: var(--st-needs-tint);
+  color: var(--st-needs-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.attention .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attention button, .showing button, .popover .only, .popover .show-all {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.attention button { background: var(--st-needs-strong); font-weight: 700; font-variant-numeric: tabular-nums; }
+.attention button:hover, .showing button:hover, .popover .only:hover, .popover .show-all:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+}
+.attention button:focus-visible, .showing button:focus-visible, .popover button:focus-visible,
+.popover input:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.showing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 4px;
+  padding: 0 0 0 2px;
+  font-size: 12px;
+  color: var(--orca-muted-foreground);
+}
+.showing .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.showing button { color: var(--orca-foreground); text-decoration: underline; }
+.popover {
+  position: fixed;
+  z-index: 10;
+  width: 236px;
+  padding: 6px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius, 6px);
+  background: var(--orca-popover, var(--orca-background));
+  color: var(--orca-popover-foreground, var(--orca-foreground));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+.popover .title { padding: 2px 6px 6px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); }
+.popover .option { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 4px 0 6px; border-radius: 4px; }
+.popover .option:hover { background: var(--orca-accent); }
+.popover .option label { flex: 1; display: flex; align-items: center; gap: 8px; height: 100%; cursor: pointer; min-width: 0; }
+.popover .option input { margin: 0; accent-color: var(--orca-primary); }
+.popover .count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--orca-muted-foreground); font-size: 12px; }
+.popover .only { color: var(--orca-muted-foreground); }
+.popover .show-all { display: block; width: 100%; height: 24px; margin-top: 4px; border-top: 1px solid var(--orca-border); border-radius: 0 0 4px 4px; }
 .dot {
   flex: none;
   width: 6px;

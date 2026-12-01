@@ -6,7 +6,17 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { cliResult, fromHostWorkspaces, parseCliWorktree, parseHostWorkspace, parseList, parseRepo } from './parse'
+import {
+  cliResult,
+  fromHostWorkspaces,
+  parseCliWorktree,
+  parseHostWorkspace,
+  parseList,
+  parseRepo,
+  parseStatusRow,
+  withStatus,
+  type StatusReport
+} from './parse'
 import { buildTree } from './tree'
 import type { ProjectTree, RepoInfo, WorktreeInfo } from './types'
 
@@ -32,14 +42,41 @@ function runCli(cli: string, args: readonly string[]): Promise<string> {
   })
 }
 
-async function loadFromCli(cli: string): Promise<{ repos: RepoInfo[]; worktrees: WorktreeInfo[] }> {
-  const [repoOut, worktreeOut] = await Promise.all([runCli(cli, ['repo', 'list']), runCli(cli, ['worktree', 'list'])])
+/**
+ * Agent status per worktree from `orca worktree ps`: one call, every worktree, with each agent's state,
+ * when it began, and the unread mark. (`orca agent list` lacks the start time and the interrupted flag.)
+ * Null when it cannot be read, so the tree still loads and the panel hides its status controls.
+ */
+async function loadStatus(cli: string, orca: OrcaWorkerApi): Promise<Map<string, StatusReport> | null> {
+  try {
+    const result = cliResult(await runCli(cli, ['worktree', 'ps', '--limit', '1000']))
+    if (!result) throw new Error('answered without a result')
+    const reports = new Map<string, StatusReport>()
+    for (const row of parseList(result.worktrees, parseStatusRow)) reports.set(row.id, row.report)
+    return reports
+  } catch (error: unknown) {
+    orca.log(`agent status unavailable: ${errorText(error)}`)
+    return null
+  }
+}
+
+async function loadFromCli(
+  cli: string,
+  orca: OrcaWorkerApi
+): Promise<{ repos: RepoInfo[]; worktrees: WorktreeInfo[]; hasStatus: boolean }> {
+  const [repoOut, worktreeOut, reports] = await Promise.all([
+    runCli(cli, ['repo', 'list']),
+    runCli(cli, ['worktree', 'list']),
+    loadStatus(cli, orca)
+  ])
   const repoResult = cliResult(repoOut)
   const worktreeResult = cliResult(worktreeOut)
   if (!repoResult || !worktreeResult) throw new Error(`${cli} answered without a result`)
+  const worktrees = parseList(worktreeResult.worktrees, parseCliWorktree)
   return {
     repos: parseList(repoResult.repos, parseRepo),
-    worktrees: parseList(worktreeResult.worktrees, parseCliWorktree)
+    worktrees: reports ? withStatus(worktrees, reports) : worktrees,
+    hasStatus: reports !== null
   }
 }
 
@@ -57,12 +94,12 @@ export async function loadTree(orca: OrcaWorkerApi, now: number = Date.now()): P
   const home = homedir() || null
   for (const cli of cliCandidates(process.execPath)) {
     try {
-      const { repos, worktrees } = await loadFromCli(cli)
-      return { nodes: buildTree(repos, worktrees, home), source: 'cli', loadedAt: now }
+      const { repos, worktrees, hasStatus } = await loadFromCli(cli, orca)
+      return { nodes: buildTree(repos, worktrees, home), source: 'cli', hasStatus, loadedAt: now }
     } catch (error: unknown) {
       orca.log(`orca CLI at ${cli} failed: ${errorText(error)}`)
     }
   }
   const { repos, worktrees } = await loadFromHost(orca)
-  return { nodes: buildTree(repos, worktrees, home), source: 'host', loadedAt: now }
+  return { nodes: buildTree(repos, worktrees, home), source: 'host', hasStatus: false, loadedAt: now }
 }

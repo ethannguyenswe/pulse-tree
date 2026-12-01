@@ -1,6 +1,11 @@
 // Draws rows into the tree element. Every label goes in through textContent, never as markup.
-import { icon, kindIcon } from './icons'
-import { tintOf, type Row } from './rows'
+//
+// A redraw reuses the element of every row whose content did not change, so a status update leaves
+// scroll, focus, other rows and their animations alone instead of rebuilding the list.
+import type { WorktreeStatus } from '../types'
+import { statusName, type Strings } from './i18n'
+import { icon, kindIcon, statusGlyph } from './icons'
+import { formatAge, rollup, tintOf, type Row } from './rows'
 import { BASE_PADDING, INDENT, guideOffset } from './style'
 
 export interface RowMarks {
@@ -8,6 +13,11 @@ export interface RowMarks {
   readonly currentWorkspaceId: string | null
   readonly colors: Readonly<Record<string, string>>
   readonly activeGuideKey: string | null
+  /** False when agent status is unavailable: rows then show the unread dot and no status column. */
+  readonly hasStatus: boolean
+  readonly now: number
+  /** Scroll the selected row into view (the selection moved), rather than leave the scroll where it is. */
+  readonly reveal: boolean
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): HTMLElementTagNameMap[K] {
@@ -24,10 +34,50 @@ function guides(row: Row, activeKey: string | null): HTMLElement[] {
   })
 }
 
-function rowElement(row: Row, marks: RowMarks): HTMLElement {
+function chip(status: WorktreeStatus, count: number, t: Strings): HTMLElement {
+  const el = element('span', `chip ${status}`)
+  const label = `${statusName(t, status)}: ${count}`
+  el.title = label
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', label)
+  const number = element('span', 'n')
+  number.textContent = String(count)
+  el.append(statusGlyph(status), number)
+  return el
+}
+
+/** The right edge of a worktree row: "needs you" or the age, then the glyph. */
+function statusColumn(status: WorktreeStatus, t: Strings): HTMLElement {
+  const column = element('span', 'status')
+  if (status === 'needs') {
+    const text = element('span', 'needs-text')
+    text.textContent = t.needsYouShort
+    column.appendChild(text)
+  } else {
+    column.appendChild(element('span', 'age'))
+  }
+  column.appendChild(statusGlyph(status))
+  return column
+}
+
+function ariaLabel(row: Row, t: Strings): string | null {
   const { node } = row
+  if (node.status === null) return null
+  const host = node.hostId === null || node.hostId === 'local' ? t.hostLocal : node.hostId
+  return [node.label, node.detail, statusName(t, node.status), host].filter(Boolean).join(', ')
+}
+
+function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
+  const { node } = row
+  const status = marks.hasStatus ? node.status : null
   const current = node.workspaceId !== null && node.workspaceId === marks.currentWorkspaceId
-  const classes = ['row', `kind-${node.kind}`, current ? 'current' : '', node.key === marks.selectedKey ? 'selected' : '']
+  const classes = [
+    'row',
+    `kind-${node.kind}`,
+    current ? 'current' : '',
+    node.key === marks.selectedKey ? 'selected' : '',
+    status === 'needs' ? 'needs' : ''
+  ]
   const el = element('div', classes.filter(Boolean).join(' '))
   el.dataset.key = node.key
   el.id = `row-${encodeURIComponent(node.key)}`
@@ -37,6 +87,8 @@ function rowElement(row: Row, marks: RowMarks): HTMLElement {
   if (row.expandable) el.setAttribute('aria-expanded', String(row.expanded))
   el.style.paddingLeft = `${BASE_PADDING + row.depth * INDENT}px`
   el.title = node.path
+  const label = status ? ariaLabel(row, t) : null
+  if (label) el.setAttribute('aria-label', label)
   const tint = tintOf(row, marks.colors)
   if (tint) el.style.setProperty('--tint', tint)
 
@@ -44,33 +96,99 @@ function rowElement(row: Row, marks: RowMarks): HTMLElement {
   if (row.expandable) twistie.appendChild(icon('chevron'))
   const kind = element('span', 'icon')
   kind.appendChild(kindIcon(node.kind, row.expanded))
-  const label = element('span', 'label')
-  label.textContent = node.label
-  el.append(...guides(row, marks.activeGuideKey), twistie, kind, label)
+  const text = element('span', 'label')
+  text.textContent = node.label
+  el.append(...guides(row, marks.activeGuideKey), twistie, kind, text)
 
   if (node.detail) {
     const detail = element('span', 'detail')
     detail.textContent = node.detail
     el.appendChild(detail)
   }
-  if (node.unread && !row.expanded) el.appendChild(element('span', 'dot'))
+  if (status) {
+    el.appendChild(statusColumn(status, t))
+  } else if (marks.hasStatus && node.workspaceId === null && row.expandable && !row.expanded) {
+    // A collapsed folder or project: only the worktrees that need the user, and the working ones.
+    const { needs, working } = rollup(node)
+    const chips = element('span', 'chips')
+    if (needs > 0) chips.appendChild(chip('needs', needs, t))
+    if (working > 0) chips.appendChild(chip('working', working, t))
+    if (chips.childElementCount > 0) el.appendChild(chips)
+  } else if (!marks.hasStatus && node.unread && !row.expanded) {
+    el.appendChild(element('span', 'dot'))
+  }
   return el
 }
 
-export function renderRows(tree: HTMLElement, rows: readonly Row[], marks: RowMarks): void {
-  const fragment = document.createDocumentFragment()
-  for (const row of rows) fragment.appendChild(rowElement(row, marks))
-  tree.replaceChildren(fragment)
-  const selected = marks.selectedKey ? tree.querySelector<HTMLElement>(`[data-key="${CSS.escape(marks.selectedKey)}"]`) : null
+/** Everything that shows on a row except the age, which is refreshed in place. */
+function signature(row: Row, marks: RowMarks): string {
+  const { node } = row
+  return JSON.stringify([
+    node.key,
+    node.kind,
+    node.label,
+    node.detail,
+    node.path,
+    node.status,
+    node.hostId,
+    node.unread,
+    node.workspaceId === marks.currentWorkspaceId && node.workspaceId !== null,
+    node.key === marks.selectedKey,
+    row.depth,
+    row.ancestors.map((ancestor) => ancestor === marks.activeGuideKey),
+    row.expandable,
+    row.expanded,
+    marks.hasStatus,
+    marks.hasStatus && node.workspaceId === null && row.expandable && !row.expanded ? rollup(node) : null,
+    tintOf(row, marks.colors)
+  ])
+}
+
+const cache = new Map<string, { readonly el: HTMLElement; readonly sig: string }>()
+
+/** Sets the age label of every status row, from its `statusSince`; called after a redraw and as time passes. */
+export function refreshAges(rows: readonly Row[], now: number): void {
+  for (const row of rows) {
+    if (row.node.status === null || row.node.status === 'needs') continue
+    const age = cache.get(row.node.key)?.el.querySelector('.age')
+    const text = formatAge(row.node.statusSince, now)
+    if (age && age.textContent !== text) age.textContent = text
+  }
+}
+
+export function renderRows(tree: HTMLElement, rows: readonly Row[], marks: RowMarks, t: Strings): void {
+  if (tree.firstElementChild && !tree.firstElementChild.classList.contains('row')) tree.replaceChildren()
+  // The element for each row: the one already drawn when nothing about the row changed, else a new one.
+  const elements = rows.map((row) => {
+    const sig = signature(row, marks)
+    const cached = cache.get(row.node.key)
+    if (cached && cached.sig === sig && cached.el.parentElement === tree) return cached.el
+    const el = rowElement(row, marks, t)
+    cache.set(row.node.key, { el, sig })
+    return el
+  })
+  // Drop what is no longer shown first, so the rows that stay are not moved (a move restarts their animation).
+  const keep = new Set<Element>(elements)
+  for (const child of Array.from(tree.children)) if (!keep.has(child)) child.remove()
+  elements.forEach((el, index) => {
+    const at = tree.children[index]
+    if (at !== el) tree.insertBefore(el, at ?? null)
+  })
+  const wanted = new Set(rows.map((row) => row.node.key))
+  for (const key of [...cache.keys()]) if (!wanted.has(key)) cache.delete(key)
+  refreshAges(rows, marks.now)
+
+  const selected = marks.selectedKey ? cache.get(marks.selectedKey)?.el : undefined
   if (selected) {
     tree.setAttribute('aria-activedescendant', selected.id)
-    selected.scrollIntoView({ block: 'nearest' })
+    if (marks.reveal) selected.scrollIntoView({ block: 'nearest' })
   } else {
     tree.removeAttribute('aria-activedescendant')
   }
 }
 
 export function renderMessage(tree: HTMLElement, text: string, isError = false): void {
+  cache.clear()
   const message = element('div', isError ? 'message error' : 'message')
   message.textContent = text
   tree.replaceChildren(message)

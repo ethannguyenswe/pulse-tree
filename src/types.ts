@@ -8,6 +8,11 @@ export interface RepoInfo {
   readonly kind: 'git' | 'folder'
 }
 
+/** What a worktree's agents need from the user, from its most urgent agent (see GLOSSARY.md). */
+export type WorktreeStatus = 'needs' | 'working' | 'done' | 'idle'
+
+export const STATUSES: readonly WorktreeStatus[] = ['needs', 'working', 'done', 'idle']
+
 /** One workspace (a Git worktree or a folder) inside a project. */
 export interface WorktreeInfo {
   readonly id: string
@@ -20,6 +25,12 @@ export interface WorktreeInfo {
   readonly unread: boolean
   readonly pinned: boolean
   readonly archived: boolean
+  /** The host that owns it: `local`, an SSH target, or a paired server. */
+  readonly hostId: string
+  /** Null when agent status could not be read. */
+  readonly status: WorktreeStatus | null
+  /** When the status began (ms), for the age label; null when unknown. */
+  readonly statusSince: number | null
 }
 
 export type TreeNodeKind = 'folder' | 'repo' | 'home' | 'worktree'
@@ -38,6 +49,11 @@ export interface TreeNode {
   readonly workspaceName: string | null
   readonly branch: string | null
   readonly unread: boolean
+  /** Host of an openable row; null on folders and projects that hold several worktrees. */
+  readonly hostId: string | null
+  /** Agent status of an openable row; null on containers, or when status is unavailable. */
+  readonly status: WorktreeStatus | null
+  readonly statusSince: number | null
   readonly children: readonly TreeNode[]
 }
 
@@ -45,5 +61,7 @@ export interface ProjectTree {
   readonly nodes: readonly TreeNode[]
   /** Where the data came from: the full `orca` CLI, or the plugin host's workspace list only. */
   readonly source: 'cli' | 'host'
+  /** False when agent status could not be read: the panel then hides the status column and filter. */
+  readonly hasStatus: boolean
   readonly loadedAt: number
 }

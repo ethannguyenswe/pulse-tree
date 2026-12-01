@@ -1,6 +1,6 @@
 // Small line icons in the style of VS Code's codicons, built as SVG elements (never from strings
 // that hold data, so labels can never inject markup).
-import type { TreeNodeKind } from '../types'
+import type { TreeNodeKind, WorktreeStatus } from '../types'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -17,6 +17,8 @@ const PATHS = {
   // The expand/collapse toggle shows the action it will do: chevrons pointing in collapse, out expand.
   collapseAll: ['M5 3l3 3 3-3', 'M5 13l3-3 3 3'],
   expandAll: ['M5 6l3-3 3 3', 'M5 10l3 3 3-3'],
+  // Three lines getting shorter: the status filter.
+  filter: ['M2 4h12', 'M4 8h8', 'M6 12h4'],
   sidebar: ['M2 3h12v10H2z', 'M6 3v10']
 } as const
 
@@ -54,4 +56,34 @@ export function kindIcon(kind: TreeNodeKind, expanded: boolean): SVGSVGElement {
   if (kind === 'home') return icon('home')
   if (kind === 'repo') return icon('repo')
   return icon('branch')
+}
+
+function svgPart<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string>): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag)
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value)
+  return el
+}
+
+/**
+ * A status mark in a 12px box. Each status has its own shape so it never depends on colour alone:
+ * a filled dot (needs), a ring with a quarter arc that turns (working), a check (done), a hollow ring (idle).
+ * Colour and motion are in the stylesheet.
+ */
+export function statusGlyph(status: WorktreeStatus): HTMLElement {
+  const glyph = document.createElement('span')
+  glyph.className = `glyph g-${status}`
+  glyph.setAttribute('aria-hidden', 'true')
+  if (status === 'working' || status === 'done') {
+    const svg = svgPart('svg', { viewBox: '0 0 12 12', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+    if (status === 'working') {
+      svg.append(
+        svgPart('circle', { cx: '6', cy: '6', r: '4.5', 'stroke-width': '1.5', class: 'track' }),
+        svgPart('path', { d: 'M6 1.5a4.5 4.5 0 0 1 4.5 4.5', 'stroke-width': '1.5', class: 'arc' })
+      )
+    } else {
+      svg.append(svgPart('path', { d: 'M2.5 6.3l2.4 2.4 4.6-5', 'stroke-width': '1.6' }))
+    }
+    glyph.appendChild(svg)
+  }
+  return glyph
 }

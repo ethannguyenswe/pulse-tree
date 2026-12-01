@@ -26,10 +26,12 @@
         "entry": "src/panel/main.ts",
         "ui": "html"
       }
-    ]
+    ],
+    "events": [{ "on": "agent.status.changed" }]
   },
   "capabilities": [
     { "kind": "workspace:read" },
+    { "kind": "agent:read" },
     { "kind": "workspace:write" },
     { "kind": "storage:own" },
     { "kind": "notifications:show" }

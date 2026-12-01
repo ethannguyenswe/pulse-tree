@@ -70,6 +70,9 @@ function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[]): Tre
     workspaceName: worktree.name,
     branch: shortBranch(worktree.branch),
     unread: worktree.unread,
+    hostId: worktree.hostId,
+    status: worktree.status,
+    statusSince: worktree.statusSince,
     children
   }
 }
@@ -103,11 +106,22 @@ export function repoNode(repo: RepoInfo, worktrees: readonly WorktreeInfo[], hom
       workspaceName: only.name,
       branch,
       unread: only.unread,
+      hostId: only.hostId,
+      status: only.status,
+      statusSince: only.statusSince,
       children: []
     }
   }
   const children = roots.map((worktree) => worktreeNode(worktree, own))
-  const container = { detail: null, workspaceId: null, workspaceName: null, branch: null }
+  const container = {
+    detail: null,
+    workspaceId: null,
+    workspaceName: null,
+    branch: null,
+    hostId: null,
+    status: null,
+    statusSince: null
+  }
   return { ...base, ...container, unread: hasUnread(children), children }
 }
 
@@ -179,6 +193,9 @@ function folderNodes(trie: FolderTrie, context: LabelContext, topLevel: boolean)
       workspaceName: null,
       branch: null,
       unread: hasUnread(children),
+      hostId: null,
+      status: null,
+      statusSince: null,
       children
     } satisfies TreeNode
   })

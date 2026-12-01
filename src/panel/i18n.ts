@@ -1,4 +1,5 @@
 // The panel's few strings, in English and Chinese; Orca's UI language picks one.
+import type { WorktreeStatus } from '../types'
 
 const EN = {
   filter: 'Filter projects',
@@ -15,10 +16,30 @@ const EN = {
   tree: 'Projects',
   colorMenu: 'Background colour',
   customColor: 'Custom colour',
-  clearColor: 'No colour'
+  clearColor: 'No colour',
+  statusFilter: 'Show worktrees by status',
+  popoverTitle: 'Show worktrees',
+  statusNeeds: 'Needs you',
+  statusWorking: 'Working',
+  statusDone: 'Done',
+  statusIdle: 'Idle',
+  needsYouShort: 'needs you',
+  only: 'Only',
+  showAll: 'Show all',
+  showing: (list: string) => `Showing ${list}`,
+  clear: 'Clear',
+  attention: (n: number, hosts: number) =>
+    `${n} ${n === 1 ? 'worktree needs' : 'worktrees need'} you · ${hosts} ${hosts === 1 ? 'host' : 'hosts'}`,
+  jump: 'Jump',
+  offline: (ago: string) => `offline · ${ago}`,
+  reconnect: 'Reconnect',
+  hostOffline: (host: string, name: string) => `${host} is offline. Reconnect to open ${name}.`,
+  noWorktreesMatch: 'No worktrees match',
+  noStatusSource: 'Agent status is unavailable, so the status filter is hidden.',
+  hostLocal: 'this computer'
 }
 
-type Strings = typeof EN
+export type Strings = typeof EN
 
 const ZH: Strings = {
   filter: '筛选项目',
@@ -35,7 +56,31 @@ const ZH: Strings = {
   tree: '项目',
   colorMenu: '背景色',
   customColor: '自定义颜色',
-  clearColor: '清除颜色'
+  clearColor: '清除颜色',
+  statusFilter: '按状态显示工作区',
+  popoverTitle: '显示工作区',
+  statusNeeds: '需要你处理',
+  statusWorking: '运行中',
+  statusDone: '已完成',
+  statusIdle: '空闲',
+  needsYouShort: '待处理',
+  only: '仅此项',
+  showAll: '显示全部',
+  showing: (list) => `正在显示：${list}`,
+  clear: '清除',
+  attention: (n, hosts) => `${n} 个工作区需要你处理 · ${hosts} 台主机`,
+  jump: '跳转',
+  offline: (ago) => `离线 · ${ago}`,
+  reconnect: '重新连接',
+  hostOffline: (host, name) => `${host} 已离线，重新连接后才能打开 ${name}。`,
+  noWorktreesMatch: '没有匹配的工作区',
+  noStatusSource: '读取不到 agent 状态，已隐藏状态筛选。',
+  hostLocal: '本机'
+}
+
+/** The localized name of a status. */
+export function statusName(t: Strings, status: WorktreeStatus): string {
+  return { needs: t.statusNeeds, working: t.statusWorking, done: t.statusDone, idle: t.statusIdle }[status]
 }
 
 export function strings(locale: string): Strings {

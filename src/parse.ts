@@ -1,8 +1,11 @@
 // Validates what the `orca` CLI and the plugin host answer. Both are outside this plugin, so every
 // field is checked before use and a malformed entry is dropped instead of breaking the tree.
-import type { RepoInfo, WorktreeInfo } from './types'
+import type { RepoInfo, WorktreeInfo, WorktreeStatus } from './types'
 
 type Json = Record<string, unknown>
+
+/** The host id Orca gives this machine's own worktrees. */
+export const LOCAL_HOST = 'local'
 
 function isObject(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -56,7 +59,10 @@ export function parseCliWorktree(value: unknown): WorktreeInfo | null {
     parentId: str(value.parentWorktreeId),
     unread: bool(value.isUnread),
     pinned: bool(value.isPinned),
-    archived: bool(value.isArchived)
+    archived: bool(value.isArchived),
+    hostId: str(value.hostId) ?? LOCAL_HOST,
+    status: null,
+    statusSince: null
   }
 }
 
@@ -125,9 +131,116 @@ export function fromHostWorkspaces(workspaces: readonly HostWorkspace[]): {
         parentId: null,
         unread: false,
         pinned: false,
-        archived: false
+        archived: false,
+        hostId: LOCAL_HOST,
+        status: null,
+        statusSince: null
       })
     }
   }
   return { repos, worktrees }
+}
+
+// ---------------------------------------------------------------- agent status
+
+/** One agent (or subagent) of a worktree, as `orca worktree ps` reports it. */
+export interface AgentReport {
+  readonly state: string | null
+  readonly interrupted: boolean
+  /** When it entered `state` (ms). */
+  readonly since: number | null
+}
+
+/** What `orca worktree ps` knows about one worktree. */
+export interface StatusReport {
+  /** Orca's own roll-up (`working`, `permission`, `failed`, `active`, ...). */
+  readonly rollup: string | null
+  readonly unread: boolean
+  readonly lastActivityAt: number | null
+  readonly agents: readonly AgentReport[]
+}
+
+function time(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function parseAgent(value: unknown): AgentReport | null {
+  if (!isObject(value)) return null
+  const state = str(value.state)
+  // The main agent's own clock is the time the agent entered its state; the top-level one can be older.
+  const main = isObject(value.mainAgent) ? value.mainAgent : null
+  const since =
+    (main && main.state === state ? time(main.stateStartedAt) : null) ?? time(value.stateStartedAt) ?? time(value.updatedAt)
+  return { state, interrupted: bool(value.interrupted), since }
+}
+
+/** The agents of a `ps` row, subagents included; entries that are not objects are dropped. */
+function parseAgents(value: unknown): AgentReport[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const agent = parseAgent(entry)
+    if (!agent) return []
+    const subagents = isObject(entry) ? parseAgents(entry.subagents) : []
+    return [agent, ...subagents]
+  })
+}
+
+/** One row of `orca worktree ps --json`, keyed by the worktree id `worktree list` uses. */
+export function parseStatusRow(value: unknown): { id: string; report: StatusReport } | null {
+  if (!isObject(value)) return null
+  const id = str(value.worktreeId)
+  if (!id) return null
+  return {
+    id,
+    report: {
+      rollup: str(value.sidebarStatus) ?? str(value.status),
+      unread: bool(value.unread),
+      lastActivityAt: time(value.lastActivityAt),
+      agents: parseAgents(value.agents)
+    }
+  }
+}
+
+const NEEDS_STATES = new Set(['blocked', 'waiting', 'permission', 'failed', 'interrupted'])
+
+function needsYou(report: StatusReport): boolean {
+  return (
+    (report.rollup !== null && NEEDS_STATES.has(report.rollup)) ||
+    report.agents.some((agent) => agent.interrupted || (agent.state !== null && NEEDS_STATES.has(agent.state)))
+  )
+}
+
+function earliest(times: readonly (number | null)[]): number | null {
+  const known = times.filter((value): value is number => value !== null)
+  return known.length > 0 ? Math.min(...known) : null
+}
+
+/**
+ * A worktree's status is its most urgent agent: needs > working > done > idle (docs/design/data-findings.md).
+ * `done` also needs the worktree to be unread: looking at it turns it idle. `since` is when the winning
+ * agents entered that state, so the age shows how long a worktree has waited; an idle one falls back to its last activity.
+ */
+export function mapStatus(report: StatusReport): { status: WorktreeStatus; since: number | null } {
+  const inState = (match: (agent: AgentReport) => boolean): number | null => earliest(report.agents.filter(match).map((a) => a.since))
+  if (needsYou(report)) {
+    const since = inState((agent) => agent.interrupted || (agent.state !== null && NEEDS_STATES.has(agent.state)))
+    return { status: 'needs', since: since ?? report.lastActivityAt }
+  }
+  if (report.rollup === 'working' || report.agents.some((agent) => agent.state === 'working')) {
+    return { status: 'working', since: inState((agent) => agent.state === 'working') ?? report.lastActivityAt }
+  }
+  if (report.unread && report.agents.some((agent) => agent.state === 'done')) {
+    return { status: 'done', since: inState((agent) => agent.state === 'done') ?? report.lastActivityAt }
+  }
+  const latest = Math.max(0, ...report.agents.map((agent) => agent.since ?? 0))
+  return { status: 'idle', since: latest > 0 ? latest : report.lastActivityAt }
+}
+
+/** The worktrees with the status `orca worktree ps` reports; one without a row there is idle. */
+export function withStatus(worktrees: readonly WorktreeInfo[], reports: ReadonlyMap<string, StatusReport>): WorktreeInfo[] {
+  return worktrees.map((worktree) => {
+    const report = reports.get(worktree.id)
+    const { status, since } = report ? mapStatus(report) : { status: 'idle' as const, since: null }
+    return { ...worktree, status, statusSince: since }
+  })
 }

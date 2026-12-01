@@ -1,6 +1,27 @@
 import { assert, test } from 'orca/testing'
-import type { TreeNode } from '../types'
-import { activeGuideKey, anyExpanded, containerKeys, focusedWorkspaceId, navigate, parseColors, pathTo, tintOf, visibleRows } from './rows'
+import type { TreeNode, WorktreeStatus } from '../types'
+import {
+  activeGuideKey,
+  anyExpanded,
+  containerKeys,
+  focusedWorkspaceId,
+  formatAge,
+  jumpPosition,
+  navigate,
+  needsHosts,
+  needsKeys,
+  nextNeeds,
+  parseColors,
+  parseStatusFilter,
+  pathTo,
+  planJump,
+  rollup,
+  selectedStatuses,
+  statusCounts,
+  tintOf,
+  toggleStatus,
+  visibleRows
+} from './rows'
 
 function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> = {}): TreeNode {
   return {
@@ -13,6 +34,9 @@ function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> 
     workspaceName: children.length > 0 ? null : key,
     branch: null,
     unread: false,
+    hostId: null,
+    status: null,
+    statusSince: null,
     children,
     ...fields
   }
@@ -125,4 +149,133 @@ test('anyExpanded flips with the toggle: collapsing everything, then expanding e
   const collapsedAll = new Set(containerKeys(tree))
   assert.equal(anyExpanded(tree, collapsedAll), false)
   assert.equal(anyExpanded(tree, new Set()), true)
+})
+
+// ---------------------------------------------------------------- agent status
+
+function wt(key: string, status: WorktreeStatus, children: TreeNode[] = [], hostId = 'local'): TreeNode {
+  return node(key, children, { kind: 'worktree', workspaceId: `ws-${key}`, workspaceName: key, status, hostId })
+}
+
+// work/
+//   audio/
+//     asr      needs
+//     tts      working
+//   ana        idle
+// home         done
+//   child      needs   (a worktree nested under home)
+const statusTree: TreeNode[] = [
+  node('work', [node('audio', [wt('asr', 'needs'), wt('tts', 'working')]), wt('ana', 'idle')]),
+  wt('home', 'done', [wt('child', 'needs', [], 'ssh-1')])
+]
+const all = new Set<WorktreeStatus>(['needs', 'working', 'done', 'idle'])
+const only = (...statuses: WorktreeStatus[]): ReadonlySet<WorktreeStatus> => new Set(statuses)
+
+test('with every status selected nothing is filtered', () => {
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', all)), keys(visibleRows(statusTree, new Set())))
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', null)), keys(visibleRows(statusTree, new Set())))
+})
+
+test('a status filter keeps the matching worktrees with the containers above them', () => {
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', only('needs'))), ['work', 'audio', 'asr', 'home', 'child'])
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', only('working'))), ['work', 'audio', 'tts'])
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', only('idle'))), ['work', 'ana'])
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', only('done', 'idle'))), ['work', 'ana', 'home'])
+})
+
+test('a filter prunes inside a container even when every child of it survives', () => {
+  // Both projects keep a worktree, but each loses its idle one.
+  const two = [
+    node('p1', [wt('a', 'needs'), wt('b', 'idle')], { kind: 'repo' }),
+    node('p2', [wt('c', 'needs'), wt('d', 'idle')], { kind: 'repo' })
+  ]
+  const top = node('top', two)
+  assert.deepEqual(keys(visibleRows([top], new Set(), '', only('needs'))), ['top', 'p1', 'a', 'p2', 'c'])
+})
+
+test('a worktree that holds others shows when only a child matches', () => {
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), '', only('needs'))).slice(-2), ['home', 'child'])
+})
+
+test('status and text filters both have to match; an ancestor’s label counts', () => {
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), 'asr', only('needs'))), ['work', 'audio', 'asr'])
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), 'asr', only('working'))), [])
+  assert.deepEqual(keys(visibleRows(statusTree, new Set(), 'audio', only('working'))), ['work', 'audio', 'tts'])
+})
+
+test('filtering shows containers open without changing the stored collapse state', () => {
+  const stored = new Set(['work', 'audio', 'home'])
+  const rows = visibleRows(statusTree, stored, '', only('needs'))
+  assert.deepEqual(keys(rows), ['work', 'audio', 'asr', 'home', 'child'])
+  assert.equal(rows.every((row) => !row.expandable || row.expanded), true)
+  assert.deepEqual([...stored], ['work', 'audio', 'home'])
+  // Without a filter the stored state applies again.
+  assert.deepEqual(keys(visibleRows(statusTree, stored, '', all)), ['work', 'home'])
+  // The toggle follows the stored state: everything is still collapsed.
+  assert.equal(anyExpanded(statusTree, stored), false)
+})
+
+test('a status filter leaves a childless container out, and a text-only filter still keeps one that matches', () => {
+  const empty = node('empty', [], { kind: 'repo', workspaceId: null, workspaceName: null })
+  assert.deepEqual(keys(visibleRows([empty], new Set(), '', only('needs'))), [])
+  assert.deepEqual(keys(visibleRows([empty], new Set(), 'emp')), ['empty'])
+})
+
+test('counts cover every worktree, and a collapsed container rolls up only needs and working', () => {
+  assert.deepEqual(statusCounts(statusTree), { needs: 2, working: 1, done: 1, idle: 1 })
+  assert.deepEqual(rollup(statusTree[0]), { needs: 1, working: 1 })
+  assert.deepEqual(rollup(statusTree[0].children[0]), { needs: 1, working: 1 })
+  assert.deepEqual(rollup(statusTree[1]), { needs: 1, working: 0 })
+})
+
+test('the last selected status cannot be switched off', () => {
+  assert.deepEqual([...toggleStatus(all, 'idle')].sort(), ['done', 'needs', 'working'])
+  assert.deepEqual([...toggleStatus(only('needs'), 'working')].sort(), ['needs', 'working'])
+  assert.deepEqual([...toggleStatus(only('needs'), 'needs')], ['needs'])
+})
+
+test('the stored filter is read defensively and listed in a fixed order', () => {
+  assert.deepEqual(selectedStatuses(parseStatusFilter(['working', 'needs', 'bogus'])), ['needs', 'working'])
+  assert.deepEqual(selectedStatuses(parseStatusFilter(undefined)), ['needs', 'working', 'done', 'idle'])
+  assert.deepEqual(selectedStatuses(parseStatusFilter([])), ['needs', 'working', 'done', 'idle'])
+  assert.deepEqual(selectedStatuses(parseStatusFilter('needs')), ['needs', 'working', 'done', 'idle'])
+})
+
+test('jump goes through the needs worktrees in tree order and wraps round', () => {
+  const order = needsKeys(statusTree)
+  assert.deepEqual(order, ['asr', 'child'])
+  assert.equal(nextNeeds(order, null), 'asr')
+  assert.equal(nextNeeds(order, 'asr'), 'child')
+  assert.equal(nextNeeds(order, 'child'), 'asr')
+  assert.equal(nextNeeds(order, 'gone'), 'asr')
+  assert.equal(nextNeeds([], null), null)
+  assert.deepEqual(jumpPosition(order, null), null)
+  assert.deepEqual(jumpPosition(order, 'child'), { index: 2, total: 2 })
+  assert.deepEqual(jumpPosition(order, 'gone'), null)
+  assert.deepEqual(needsHosts(statusTree).sort(), ['local', 'ssh-1'])
+})
+
+test('jump opens the folders above its target and adds needs back to a filter that hid it', () => {
+  const plan = planJump(statusTree, null, new Set(['work', 'audio', 'other']), only('working'), '')
+  assert.equal(plan?.key, 'asr')
+  assert.deepEqual([...(plan?.collapsed ?? [])], ['other'])
+  assert.deepEqual([...(plan?.statuses ?? [])].sort(), ['needs', 'working'])
+  assert.equal(plan?.text, '')
+})
+
+test('jump clears a text filter only when it would hide the target', () => {
+  assert.equal(planJump(statusTree, null, new Set(), all, 'zzz')?.text, '')
+  assert.equal(planJump(statusTree, null, new Set(), all, 'asr')?.text, 'asr')
+  assert.equal(planJump(statusTree, 'asr', new Set(), all, 'asr')?.text, '')
+  assert.equal(planJump([wt('a', 'idle')], null, new Set(), all, ''), null)
+})
+
+test('the age label uses the largest whole unit', () => {
+  const now = 10 * 24 * 3_600_000
+  assert.equal(formatAge(null, now), '')
+  assert.equal(formatAge(now - 20_000, now), '<1m')
+  assert.equal(formatAge(now - 3 * 60_000, now), '3m')
+  assert.equal(formatAge(now - 90 * 60_000, now), '1h')
+  assert.equal(formatAge(now - 49 * 3_600_000, now), '2d')
+  assert.equal(formatAge(now + 5_000, now), '<1m')
 })

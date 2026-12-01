@@ -20,6 +20,9 @@ function worktree(repoId: string, path: string, fields: Partial<WorktreeInfo> = 
     unread: false,
     pinned: false,
     archived: false,
+    hostId: 'local',
+    status: null,
+    statusSince: null,
     ...fields
   }
 }

@@ -1,7 +1,7 @@
 // Pure tree-view logic: which rows show, which indent guide is highlighted, where the keyboard
 // moves the selection, and which row is the focused workspace. No DOM here, so it is unit-tested.
 import { shortBranch } from '../tree'
-import type { TreeNode } from '../types'
+import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
 
 export interface Row {
   readonly node: TreeNode
@@ -30,25 +30,51 @@ function matches(node: TreeNode, needle: string): boolean {
   return [node.label, node.detail, node.workspaceName].some((text) => text?.toLowerCase().includes(needle))
 }
 
-/** The node with only the parts that match: a matching node keeps all it holds. */
-function prune(node: TreeNode, needle: string): TreeNode | null {
-  if (matches(node, needle)) return node
-  const children = node.children.map((child) => prune(child, needle)).filter((child): child is TreeNode => !!child)
-  return children.length > 0 ? { ...node, children } : null
-}
+/** The statuses the tree shows; null (or all four) means no status filter. */
+export type StatusFilter = ReadonlySet<WorktreeStatus> | null
 
-export function filterTree(nodes: readonly TreeNode[], filter: string): readonly TreeNode[] {
-  const needle = filter.trim().toLowerCase()
-  if (!needle) return nodes
-  return nodes.map((node) => prune(node, needle)).filter((node): node is TreeNode => !!node)
+/** True when the filter hides at least one status. */
+export function statusFilterActive(statuses: StatusFilter): statuses is ReadonlySet<WorktreeStatus> {
+  return statuses !== null && STATUSES.some((status) => !statuses.has(status))
 }
 
 /**
- * The rows to draw, in order. While a filter is typed every match is shown with the folders that
- * lead to it, whatever was collapsed.
+ * The node with only the parts that show. A worktree shows when its status is selected and it matches
+ * the text (its own label or branch, or an ancestor's, in which case it keeps all it holds); a
+ * container shows when anything in it does. With no status filter a matching container shows alone.
  */
-export function visibleRows(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>, filter = ''): Row[] {
-  const filtering = filter.trim().length > 0
+function prune(node: TreeNode, needle: string, statuses: StatusFilter, ancestorMatched: boolean): TreeNode | null {
+  const matched = ancestorMatched || (needle !== '' && matches(node, needle))
+  const textMatch = needle === '' || matched
+  const children = node.children
+    .map((child) => prune(child, needle, statuses, matched))
+    .filter((child): child is TreeNode => !!child)
+  const own = !statusFilterActive(statuses) || (node.workspaceId !== null && node.status !== null && statuses.has(node.status))
+  if (!((own && textMatch) || children.length > 0)) return null
+  // Keep the original node when nothing below it was cut, so unchanged rows stay the same objects.
+  return children.length === node.children.length && children.every((child, index) => child === node.children[index])
+    ? node
+    : { ...node, children }
+}
+
+/** The tree as the text and status filters leave it. */
+export function filterTree(nodes: readonly TreeNode[], filter: string, statuses: StatusFilter = null): readonly TreeNode[] {
+  const needle = filter.trim().toLowerCase()
+  if (!needle && !statusFilterActive(statuses)) return nodes
+  return nodes.map((node) => prune(node, needle, statuses, false)).filter((node): node is TreeNode => !!node)
+}
+
+/**
+ * The rows to draw, in order. While a text or status filter is active every shown container is
+ * open, whatever was collapsed; the stored collapse state is not touched.
+ */
+export function visibleRows(
+  nodes: readonly TreeNode[],
+  collapsed: ReadonlySet<string>,
+  filter = '',
+  statuses: StatusFilter = null
+): Row[] {
+  const filtering = filter.trim().length > 0 || statusFilterActive(statuses)
   const walk = (list: readonly TreeNode[], ancestors: readonly string[]): Row[] =>
     list.flatMap((node) => {
       const expandable = node.children.length > 0
@@ -56,7 +82,7 @@ export function visibleRows(nodes: readonly TreeNode[], collapsed: ReadonlySet<s
       const row: Row = { node, depth: ancestors.length, ancestors, expandable, expanded }
       return expanded ? [row, ...walk(node.children, [...ancestors, node.key])] : [row]
     })
-  return walk(filterTree(nodes, filter), [])
+  return walk(filterTree(nodes, filter, statuses), [])
 }
 
 /**
@@ -145,4 +171,128 @@ export function containerKeys(nodes: readonly TreeNode[]): string[] {
  */
 export function anyExpanded(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): boolean {
   return containerKeys(nodes).some((key) => !collapsed.has(key))
+}
+
+// ---------------------------------------------------------------- agent status
+
+export type StatusCounts = Readonly<Record<WorktreeStatus, number>>
+
+function emptyCounts(): Record<WorktreeStatus, number> {
+  return { needs: 0, working: 0, done: 0, idle: 0 }
+}
+
+function descend(nodes: readonly TreeNode[], visit: (node: TreeNode) => void): void {
+  for (const node of nodes) {
+    visit(node)
+    descend(node.children, visit)
+  }
+}
+
+/** How many worktrees have each status, whatever is collapsed or filtered out. */
+export function statusCounts(nodes: readonly TreeNode[]): StatusCounts {
+  const counts = emptyCounts()
+  descend(nodes, (node) => {
+    if (node.status !== null) counts[node.status] += 1
+  })
+  return counts
+}
+
+/** What a collapsed folder or project shows for the worktrees below it: only `needs` and `working`. */
+export function rollup(node: TreeNode): { readonly needs: number; readonly working: number } {
+  const { needs, working } = statusCounts(node.children)
+  return { needs, working }
+}
+
+/** Flips one status in the filter; the last one cannot be switched off, so the tree is never empty by filter alone. */
+export function toggleStatus(selected: ReadonlySet<WorktreeStatus>, status: WorktreeStatus): ReadonlySet<WorktreeStatus> {
+  const next = new Set(selected)
+  if (!next.delete(status)) next.add(status)
+  return next.size === 0 ? selected : next
+}
+
+/** The stored filter: a list of statuses, anything else (or an empty list) meaning all. */
+export function parseStatusFilter(stored: unknown): ReadonlySet<WorktreeStatus> {
+  const valid = Array.isArray(stored) ? STATUSES.filter((status) => stored.includes(status)) : []
+  return new Set(valid.length > 0 ? valid : STATUSES)
+}
+
+/** The selected statuses in a fixed order, for storage and for the "Showing ..." line. */
+export function selectedStatuses(selected: ReadonlySet<WorktreeStatus>): WorktreeStatus[] {
+  return STATUSES.filter((status) => selected.has(status))
+}
+
+/** Keys of the worktrees that need the user, in tree order (not hiding anything collapsed or filtered). */
+export function needsKeys(nodes: readonly TreeNode[]): string[] {
+  const keys: string[] = []
+  descend(nodes, (node) => {
+    if (node.status === 'needs') keys.push(node.key)
+  })
+  return keys
+}
+
+/** The hosts that have a worktree needing the user. */
+export function needsHosts(nodes: readonly TreeNode[]): string[] {
+  const hosts = new Set<string>()
+  descend(nodes, (node) => {
+    if (node.status === 'needs' && node.hostId !== null) hosts.add(node.hostId)
+  })
+  return [...hosts]
+}
+
+/** The `needs` worktree after `after` in tree order, wrapping round; the first when `after` is not one. */
+export function nextNeeds(keys: readonly string[], after: string | null): string | null {
+  if (keys.length === 0) return null
+  const at = after === null ? -1 : keys.indexOf(after)
+  return keys[(at + 1) % keys.length]
+}
+
+/** The label of the Jump button: its plain name until it has jumped, then `n/total`. */
+export function jumpPosition(keys: readonly string[], at: string | null): { index: number; total: number } | null {
+  const index = at === null ? -1 : keys.indexOf(at)
+  return index < 0 ? null : { index: index + 1, total: keys.length }
+}
+
+export interface JumpPlan {
+  readonly key: string
+  /** The collapse state with the target's ancestors opened. */
+  readonly collapsed: ReadonlySet<string>
+  /** The status filter, with `needs` added back if it was hidden. */
+  readonly statuses: ReadonlySet<WorktreeStatus>
+  /** The text filter, cleared if it would hide the target. */
+  readonly text: string
+}
+
+/** Where Jump goes and what has to change on the way for the row to be on screen; null when nothing needs the user. */
+export function planJump(
+  nodes: readonly TreeNode[],
+  after: string | null,
+  collapsed: ReadonlySet<string>,
+  statuses: ReadonlySet<WorktreeStatus>,
+  text: string
+): JumpPlan | null {
+  const key = nextNeeds(needsKeys(nodes), after)
+  if (key === null) return null
+  const above = pathTo(nodes, (node) => node.key === key) ?? []
+  const nextStatuses = statuses.has('needs') ? statuses : new Set<WorktreeStatus>([...statuses, 'needs'])
+  const shown = visibleRows(nodes, collapsed, text, nextStatuses).some((row) => row.node.key === key)
+  return {
+    key,
+    collapsed: new Set([...collapsed].filter((open) => !above.includes(open))),
+    statuses: nextStatuses,
+    text: shown ? text : ''
+  }
+}
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+/** `3m`, `1h`, `2d`: how long ago, in the largest whole unit; empty when unknown. */
+export function formatAge(since: number | null, now: number): string {
+  if (since === null) return ''
+  const elapsed = Math.max(0, now - since)
+  if (elapsed < MINUTE) return '<1m'
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`
+  return `${Math.floor(elapsed / DAY)}d`
 }
