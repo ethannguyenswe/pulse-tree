@@ -3,9 +3,10 @@ import type {} from 'orca/frame'
 import '../protocol'
 import type { ProjectTree, TreeNode } from '../types'
 import { strings } from './i18n'
-import { icon, type IconName } from './icons'
+import { icon, setIcon, type IconName } from './icons'
 import {
   activeGuideKey,
+  anyExpanded,
   containerKeys,
   focusedWorkspaceId,
   navigate,
@@ -81,13 +82,10 @@ function toolButton(name: IconName, label: string, onPress: () => void): HTMLBut
   return button
 }
 
-toolbar.append(
-  search,
-  toolButton('refresh', t.refresh, () => void reload()),
-  toolButton('collapseAll', t.collapseAll, () => setCollapsed(new Set(containerKeys(state.tree?.nodes ?? [])))),
-  toolButton('expandAll', t.expandAll, () => setCollapsed(new Set())),
-  toolButton('sidebar', t.toggleSidebar, () => void toggleSidebar())
-)
+// Order: search, (Filter arrives in a later phase), Refresh, Expand/Collapse all, Sidebar.
+const refreshButton = toolButton('refresh', t.refresh, () => void reload())
+const toggleAllButton = toolButton('collapseAll', t.collapseAll, () => toggleAll())
+toolbar.append(search, refreshButton, toggleAllButton, toolButton('sidebar', t.toggleSidebar, () => void toggleSidebar()))
 document.body.append(toolbar, treeEl, footer)
 
 // ---------------------------------------------------------------- state
@@ -97,7 +95,23 @@ function errorText(error: unknown): string {
   return String(error)
 }
 
+/** One button for both directions: label, tooltip, aria-label and icon always name what it will do next. */
+function updateToggleAll(): void {
+  const open = anyExpanded(state.tree?.nodes ?? [], state.collapsed)
+  const label = open ? t.collapseAll : t.expandAll
+  toggleAllButton.title = label
+  toggleAllButton.setAttribute('aria-label', label)
+  const svg = toggleAllButton.querySelector('svg')
+  if (svg) setIcon(svg, open ? 'collapseAll' : 'expandAll')
+}
+
+function toggleAll(): void {
+  const nodes = state.tree?.nodes ?? []
+  setCollapsed(anyExpanded(nodes, state.collapsed) ? new Set(containerKeys(nodes)) : new Set())
+}
+
 function render(): void {
+  updateToggleAll()
   footer.textContent = state.tree?.source === 'host' ? t.hostSource : ''
   if (!state.tree) {
     renderMessage(treeEl, state.error ? `${t.loadFailed}: ${state.error}` : t.loading, state.error !== null)
@@ -174,12 +188,23 @@ function syncFocused(tree: ProjectTree | null, focused: FocusedWorkspace | null)
   return { focused, currentWorkspaceId, collapsed, selectedKey }
 }
 
+let loading = 0
+function setBusy(busy: boolean): void {
+  loading = Math.max(0, loading + (busy ? 1 : -1))
+  refreshButton.classList.toggle('is-spinning', loading > 0)
+  if (loading > 0) refreshButton.setAttribute('aria-busy', 'true')
+  else refreshButton.removeAttribute('aria-busy')
+}
+
 async function reload(): Promise<void> {
+  setBusy(true)
   try {
     const tree = await orca.plugin.request('tree.load')
     setState({ tree, error: null, ...syncFocused(tree, state.focused) })
   } catch (error: unknown) {
     setState({ error: errorText(error) })
+  } finally {
+    setBusy(false)
   }
 }
 

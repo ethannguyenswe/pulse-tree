@@ -12,13 +12,29 @@ const PATHS = {
   home: ['M2 7.5L8 2.5l6 5', 'M3.5 6.5v7h3.5v-4h2v4h3.5v-7'],
   branch: ['M5 3v10', 'M5 10c0-3 6-2 6-5'],
   branchDots: ['M5 3a1.2 1.2 0 1 0 0 .01', 'M5 13a1.2 1.2 0 1 0 0 .01', 'M11 5a1.2 1.2 0 1 0 0 .01'],
-  refresh: ['M13 3v3.5H9.5', 'M13 6.5A5.5 5.5 0 1 0 13.5 9'],
-  collapseAll: ['M3 3.5h10v10H3z', 'M5.5 8.5h5'],
-  expandAll: ['M3 3.5h10v10H3z', 'M5.5 8.5h5', 'M8 6v5'],
+  // Two arrows chasing each other round a circle (clockwise, heads at top-right and bottom-left).
+  refresh: ['M2 8a6 6 0 0 1 6-6 6.5 6.5 0 0 1 4.5 1.8L14 5.3', 'M14 2v3.3h-3.3', 'M14 8a6 6 0 0 1-6 6 6.5 6.5 0 0 1-4.5-1.8L2 10.7', 'M5.3 10.7H2V14'],
+  // The expand/collapse toggle shows the action it will do: chevrons pointing in collapse, out expand.
+  collapseAll: ['M5 3l3 3 3-3', 'M5 13l3-3 3 3'],
+  expandAll: ['M5 6l3-3 3 3', 'M5 10l3 3 3-3'],
   sidebar: ['M2 3h12v10H2z', 'M6 3v10']
 } as const
 
 export type IconName = keyof typeof PATHS
+
+/** Swaps the shape inside an icon built by `icon()`, keeping the element and its stroke style. */
+export function setIcon(svg: SVGSVGElement, name: IconName): void {
+  svg.replaceChildren(...iconPaths(name))
+}
+
+function iconPaths(name: IconName): SVGPathElement[] {
+  const parts: readonly string[] = name === 'branch' ? [...PATHS.branch, ...PATHS.branchDots] : PATHS[name]
+  return parts.map((d) => {
+    const path = document.createElementNS(SVG_NS, 'path')
+    path.setAttribute('d', d)
+    return path
+  })
+}
 
 export function icon(name: IconName): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg')
@@ -29,12 +45,7 @@ export function icon(name: IconName): SVGSVGElement {
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
-  const parts: readonly string[] = name === 'branch' ? [...PATHS.branch, ...PATHS.branchDots] : PATHS[name]
-  for (const d of parts) {
-    const path = document.createElementNS(SVG_NS, 'path')
-    path.setAttribute('d', d)
-    svg.appendChild(path)
-  }
+  svg.append(...iconPaths(name))
   return svg
 }
 

@@ -138,3 +138,11 @@ export function pathTo(nodes: readonly TreeNode[], predicate: (node: TreeNode) =
 export function containerKeys(nodes: readonly TreeNode[]): string[] {
   return nodes.flatMap((node) => (node.children.length > 0 ? [node.key, ...containerKeys(node.children)] : []))
 }
+
+/**
+ * Whether any container is open, by the stored collapse state (a typed filter only shows folders
+ * open, it does not change them). Decides if the Expand/Collapse-all toggle collapses or expands.
+ */
+export function anyExpanded(nodes: readonly TreeNode[], collapsed: ReadonlySet<string>): boolean {
+  return containerKeys(nodes).some((key) => !collapsed.has(key))
+}

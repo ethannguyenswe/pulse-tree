@@ -15,7 +15,20 @@ export function guideOffset(level: number): number {
 }
 
 export const CSS = `
-:root { color-scheme: light dark; }
+:root {
+  color-scheme: light dark;
+  /* Structural icon hues: soft, and clear of the amber / blue / green that Phase 2 reserves for status. */
+  --ic-folder: #a5814f;
+  --ic-repo: #3f8a92;
+  --ic-worktree: #8573c2;
+}
+/* Orca tells the panel its theme with a light/dark class on <html>; prefers-color-scheme only
+   follows the operating system, which can differ from Orca's own theme. */
+:root.dark {
+  --ic-folder: #cfae7e;
+  --ic-repo: #78bcc2;
+  --ic-worktree: #ab9de6;
+}
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body {
@@ -60,7 +73,13 @@ body {
   cursor: pointer;
 }
 .tool:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+.tool:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: -2px; }
 .tool svg { width: 16px; height: 16px; }
+.tool.is-spinning svg { animation: spin 700ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .tool.is-spinning svg { animation: none; opacity: 0.5; }
+}
 .tree {
   flex: 1;
   overflow: auto;
@@ -110,9 +129,9 @@ body {
   color: var(--orca-muted-foreground);
 }
 .icon svg { width: 16px; height: 16px; }
-.row.kind-folder .icon { color: #d8a24a; }
-.row.kind-repo .icon, .row.kind-home .icon { color: #5b9bd5; }
-.row.kind-worktree .icon { color: #9a7fd1; }
+.row.kind-folder .icon { color: var(--ic-folder); }
+.row.kind-repo .icon, .row.kind-home .icon { color: var(--ic-repo); }
+.row.kind-worktree .icon { color: var(--ic-worktree); }
 .label { overflow: hidden; text-overflow: ellipsis; }
 .row.kind-folder .label { font-weight: 600; }
 .detail {

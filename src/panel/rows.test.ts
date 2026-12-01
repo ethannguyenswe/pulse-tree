@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { TreeNode } from '../types'
-import { activeGuideKey, containerKeys, focusedWorkspaceId, navigate, parseColors, pathTo, tintOf, visibleRows } from './rows'
+import { activeGuideKey, anyExpanded, containerKeys, focusedWorkspaceId, navigate, parseColors, pathTo, tintOf, visibleRows } from './rows'
 
 function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> = {}): TreeNode {
   return {
@@ -107,4 +107,22 @@ test('parseColors keeps only #rrggbb values', () => {
   assert.deepEqual(parseColors({ a: '#A1b2C3', b: 'red', c: 3, d: '#fff;x' }), { a: '#A1b2C3' })
   assert.deepEqual(parseColors(null), {})
   assert.deepEqual(parseColors('x'), {})
+})
+
+test('anyExpanded: open while at least one container is not collapsed', () => {
+  assert.equal(anyExpanded(tree, new Set()), true)
+  assert.equal(anyExpanded(tree, new Set(['work'])), true)
+  assert.equal(anyExpanded(tree, new Set(['work', 'audio'])), false)
+})
+
+test('anyExpanded: stale collapsed keys are ignored, and leaves are not containers', () => {
+  assert.equal(anyExpanded(tree, new Set(['work', 'audio', 'gone', 'home'])), false)
+  assert.equal(anyExpanded([node('home')], new Set()), false)
+  assert.equal(anyExpanded([], new Set()), false)
+})
+
+test('anyExpanded flips with the toggle: collapsing everything, then expanding everything', () => {
+  const collapsedAll = new Set(containerKeys(tree))
+  assert.equal(anyExpanded(tree, collapsedAll), false)
+  assert.equal(anyExpanded(tree, new Set()), true)
 })
