@@ -10,8 +10,9 @@ declare module 'orca' {
     /** Fetches one paired server now: its host row and worktrees. It has no events, so the panel polls. */
     'tree.remote': { input: { hostId: string }; output: { node: TreeNode } }
     /**
-     * Shows a workspace in Orca, as clicking it in the left sidebar does. For a worktree of a paired server
-     * it asks that server to open it, which happens in the server's own window: `remote` says so.
+     * Shows a workspace in Orca, as clicking it in the left sidebar does. A worktree of a paired server is shown
+     * in this window, attached to the server's live session. Only when that fails does it ask the server to open
+     * it in its own window, and `remote` says so.
      */
     'tree.open': {
       input: { workspaceId: string; hostId?: string; identityKey?: string | null }

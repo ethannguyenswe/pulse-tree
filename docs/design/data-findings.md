@@ -108,28 +108,60 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 
 ## Opening a paired-server worktree in this window (searched 2026-12-01, Orca 1.4.284, host API 1.10)
 
-Result: **no supported path.** Pulse Tree keeps `worktree activate --environment` plus the notification.
+Result: **there is a route, found in the second search.** The first search stopped at the plugin host API and the
+CLI's documented commands and missed one call the CLI itself makes.
 
-How Orca's own window does it: its renderer is itself a client of the paired server and holds that
-server's worktrees in its own store under an `executionHostId` of `runtime:<environmentId>`. Clicking one
-runs the renderer's `activateAndRevealWorktree(id, {executionHostId})`, which switches the window's active
-workspace locally and tells the server `worktree.activate {navigation:"caller", notifyClients:false}` so the
-server does not open its own window. That code lives in the renderer; a plugin cannot call it.
+### What Orca's left sidebar does
 
-What a plugin can reach, and what each did (live, against 172.16.1.30, "Open knowledge command"):
+Its renderer is a client of each paired server and keeps that server's worktrees in its own store, owned by the
+execution host `runtime:<encodeURIComponent(environmentId)>` (`execution-host`: ``runtime:${encodeURIComponent(e)}``).
+A click runs `activateAndRevealWorkspace(id, {executionHostId})` -> `activateAndRevealWorktree`, which sets the
+window's active worktree locally (`setActiveWorktree(id, executionHostId, ...)`) and, for the server's runtime,
+tells the server `worktree.activate {notifyClients:false, navigation:"caller"}` so the server does not move its
+own window. Orca's "worker" rows (bots / orchestration) open the same way: `activateAndRevealWorkspace(id,
+{executionHostId: hostId, revealInSidebar:false})`. A "worker" is an agent session (see GLOSSARY: Agent session).
+
+### The route a plugin can use
+
+The `orca` CLI, when a paired server does not confirm showing a terminal, calls the **local desktop runtime**:
+
+```js
+// cli/terminals/paired-terminal-desktop-reveal.js
+desktop.call('terminal.reveal', { worktreeId, tabId, leafId, executionHostId: toRuntimeExecutionHostId(environment.id) })
+```
+
+`terminal.reveal` (main: `revealTerminalPane`) is accepted only from callers on this machine (`clientKind`
+undefined). It makes this window show that worktree under the server's host and select the pane. The CLI exposes
+it only as that fallback (`orca terminal switch --environment X` first asks the server's window, which confirms,
+so the fallback never runs). Pulse Tree's worker calls it directly with Orca's own `RuntimeClient`:
+`ELECTRON_RUN_AS_NODE=1 <App>/Contents/MacOS/Orca -e <script>`, the way `bin/orca` starts its CLI, with
+`require('<App>/Contents/Resources/app.asar.unpacked/out/cli/runtime/client.js')`.
+
+Arguments: `worktreeId` is the server's worktree id (`<repoId>::<path>`, what `worktree ps` calls `worktreeId`).
+`tabId`/`leafId` are the two halves of an agent's `paneKey` in `orca worktree ps --environment X` (`<tabId>:<leafId>`;
+a structured chat is `structured-agent-session-claude_…:<uuid>`), or `tabId`/`leafId` of a row of
+`orca terminal list --environment X --worktree identity:<key>`. Pane choice: the agent that is working or waiting,
+then the most recent one; with no agent, the terminal that wrote last; with neither, there is nothing to reveal and
+the server's own window is asked instead (`worktree activate`), with a notification.
+
+Live (172.16.1.30 "Open knowledge command", 100.96.105.58 "Rewrite beat drums cocos"; this window showed Pulse
+Tree's own worktree first): `terminal.reveal` answered `navigated:true` and `workspace.readContext` then named the
+server's worktree. Three of three repeats switched; one earlier attempt answered `navigated:false`, which falls
+back to the server window. Revealing a structured chat tab and a terminal tab both answered `navigated:true`.
+
+### Routes that do not work (tried live)
 
 | Candidate | Result |
 | --- | --- |
-| `workspace.list` (host API) | Only this runtime's 83 worktrees, every `hostId` is `local`. No `runtime:…` row, though the typings allow one. |
-| `workspace.open {workspaceId}` with the server's `identity:wt2:local:<key>` and with `<repoId>::<path>` | `action_failed: no workspace has this id`. It calls the local runtime's `worktree.activate`, which does not know the server's worktrees. |
-| `terminal.focus {terminalId}` with a handle from `orca terminal list --environment` | `action_failed: no live terminal has this id`. Handles belong to the server that issued them. |
-| `commands.run` | A fixed list of sidebar toggles and history back/forward; nothing opens a worktree. |
-| `orca worktree activate --environment X --worktree identity:…` | Works, but the CLI sends `navigation:"host"`: the server opens it in **its own** window (`hostWindow:"requested"`). |
-| `orca terminal switch/focus --environment X` | Also hardcodes `navigation:"host"`. |
-| `orca file open --focus --environment X` | `navigation:"all"`; the CLI's own comment says it "moves only the host window, preserving paired viewers". Without `--focus` it is `caller`, which leaves views unchanged. |
-| `orca environment`, `orca host`, `orca open` | No window, attach, connect or focus subcommand (see Section B). |
-| `orca://` deep links via `shell.openExternal` | The app registers `pair`, `plugins`, `bot`, `skills/share` and `bots/share` only; none opens a worktree. |
-| Raw RPC to the server with `navigation:"clients"` | Not attempted: the CLI cannot send it, it would need the pairing credentials from Orca's environment store, and nothing shows this window would react to the event. |
+| `workspace.list` (host API) | Only this runtime's worktrees, every `hostId` is `local`; no `runtime:…` row. |
+| `workspace.open {workspaceId}` with the server's `identity:wt2:local:<key>` or `<repoId>::<path>` | `action_failed: no workspace has this id` (local runtime `worktree.activate`). |
+| `terminal.focus {terminalId}` with a server terminal handle (host API) | `action_failed: no live terminal has this id`. |
+| `commands.run` | A fixed list of toggles and history back/forward. |
+| `orca worktree activate` / `terminal switch` / `file open --focus` with `--environment` | The CLI sends `navigation:"host"` (or `"all"`/`"caller"`): only the server's window moves. |
+| `orca://` links | `pair`, `plugins`, `bot`, `skills/share`, `bots/share` only. |
 
-If Orca later adds `runtime:` rows to `workspace.list` (the typings already name the host id), `workspace.open`
-with that row's id is the thing to try first; re-check after each Orca update.
+### Fragility
+
+The route depends on Orca's internal client module path and on `terminal.reveal`, which are not documented API.
+It needs a macOS app bundle (`.app/Contents`). When anything in it fails, Pulse Tree asks the server's window and
+shows the notification. Re-check after each Orca update.

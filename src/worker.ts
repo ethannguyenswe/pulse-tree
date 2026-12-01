@@ -14,7 +14,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('tree.open', async ({ workspaceId, hostId, identityKey }) => {
     if (typeof workspaceId !== 'string' || workspaceId.length === 0) throw new Error('workspaceId is required')
-    if (typeof hostId === 'string' && (await openRemote(hostId, identityKey ?? null))) return { opened: true, remote: true }
+    if (typeof hostId === 'string') {
+      const where = await openRemote(orca, hostId, workspaceId, identityKey ?? null)
+      if (where !== null) return { opened: true, remote: where === 'server' }
+    }
     await orca.host.call('workspace.open', { workspaceId })
     return { opened: true, remote: false }
   })

@@ -41,7 +41,7 @@ Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` �
 
 | 权限 | 用途 |
 | --- | --- |
-| `trusted-worker` | worker 调用本机的 `orca` 命令行：`orca host list`（主机）、`orca repo list`、`orca worktree list`（项目和工作区）、`orca worktree ps`（智能体状态），对已配对的服务器加 `--environment <名称>`；打开服务器上的工作区时用 `orca worktree activate --environment <名称>`；`orca status --environment` 判断服务器是否在线 |
+| `trusted-worker` | worker 调用本机的 `orca` 命令行：`orca host list`（主机）、`orca repo list`、`orca worktree list`（项目和工作区）、`orca worktree ps`（智能体状态），对已配对的服务器加 `--environment <名称>`；打开服务器上的工作区时先用 `orca worktree ps` / `orca terminal list`（加 `--environment <名称>`）找到要显示的会话，再用 Orca 自带的运行时客户端（以 `ELECTRON_RUN_AS_NODE` 方式启动 Orca 可执行文件）调用本机的 `terminal.reveal`，失败时退回 `orca worktree activate --environment <名称>`；`orca status --environment` 判断服务器是否在线 |
 | `workspace:read` | 列出工作区，并接收工作区创建、删除、切换的事件 |
 | `agent:read` | 读取智能体状态，并接收 `agent.status.changed` 事件 |
 | `workspace:write` | 点击时打开工作区；显示或隐藏左侧边栏 |
@@ -50,7 +50,7 @@ Orca 会列出插件要申请的权限，确认后加上 `--approve <指纹>` �
 
 如果找不到 `orca` 命令行，插件会退回到插件 API 的 `workspace.list`。这时树照样能显示，但看不到子工作区、未读标记、智能体状态和其他主机，面板底部会写明这一点。
 
-在已配对的服务器上点开一个工作区，会在那台服务器自己的 Orca 窗口里打开，不会在当前窗口打开。Orca 没有重新连接主机的命令，所以面板上没有「重新连接」按钮。
+在已配对的服务器上点开一个工作区，会像点 Orca 自己的左侧边栏那样，在当前窗口里显示它，并接入服务器上正在运行的 agent 会话（优先选运行中或等待你的那个，否则选最近的一个；没有 agent 就选最近有输出的终端）。做法是 worker 调用本机 Orca 的 `terminal.reveal`（Orca 自带命令行在服务器没有确认时也这样调用），需要 macOS 应用包；这不是公开的 API，失败时会退回到让服务器在它自己的窗口里打开，并弹出提示。Orca 没有重新连接主机的命令，所以面板上没有「重新连接」按钮。
 
 ## 为什么放在右侧
 

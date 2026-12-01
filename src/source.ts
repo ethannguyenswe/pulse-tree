@@ -17,6 +17,7 @@ import {
   parseList,
   parseRepo,
   parseStatusRow,
+  pickSessionPane,
   withStatus,
   type StatusReport
 } from './parse'
@@ -27,6 +28,7 @@ import type { HostInfo, ProjectTree, TreeNode } from './types'
 const CLI_TIMEOUT_MS = 15_000
 /** A paired server that does not answer in this long is offline; it must never hold up the others. */
 const REMOTE_TIMEOUT_MS = 8_000
+const LOCAL_REVEAL_TIMEOUT_MS = 20_000
 const CLI_MAX_BUFFER = 32 * 1024 * 1024
 const MAC_APP_CLI = '/Applications/Orca.app/Contents/Resources/bin/orca'
 
@@ -200,16 +202,82 @@ export async function loadTree(orca: OrcaWorkerApi, now: number = Date.now()): P
   return { nodes, hosts, source: 'cli', hasStatus, loadedAt: now }
 }
 
+/** Where Orca's own CLI keeps its runtime client, relative to `.app/Contents`; null outside a macOS app bundle. */
+function clientPaths(cli: string): { electron: string; client: string } | null {
+  const marker = '.app/Contents/'
+  const cut = cli.indexOf(marker)
+  if (cut < 0) return null
+  const contents = cli.slice(0, cut + marker.length - 1)
+  const paths = {
+    electron: join(contents, 'MacOS', 'Orca'),
+    client: join(contents, 'Resources', 'app.asar.unpacked', 'out', 'cli', 'runtime', 'client.js')
+  }
+  return existsSync(paths.electron) && existsSync(paths.client) ? paths : null
+}
+
+// Runs inside Orca's own Node (ELECTRON_RUN_AS_NODE), exactly as the `orca` CLI does after a paired server
+// did not confirm showing a terminal: it asks THIS machine's Orca window to reveal a pane of the server's
+// worktree (`terminal.reveal`, which Orca only accepts from callers on this machine).
+const REVEAL_SCRIPT = `
+const { RuntimeClient } = require(process.env.PULSE_CLIENT)
+const args = JSON.parse(process.env.PULSE_REVEAL)
+new RuntimeClient(undefined, 15000, null, null).call('terminal.reveal', args).then(
+  (answer) => process.stdout.write(JSON.stringify(answer)),
+  (error) => { process.stderr.write(String((error && error.message) || error)); process.exit(1) }
+)
+`
+
+function revealLocally(cli: string, args: Record<string, string>): Promise<boolean> {
+  const paths = clientPaths(cli)
+  if (!paths) return Promise.reject(new Error('this Orca install has no runtime client to ask'))
+  return new Promise((resolve, reject) => {
+    execFile(
+      paths.electron,
+      ['-e', REVEAL_SCRIPT],
+      { timeout: LOCAL_REVEAL_TIMEOUT_MS, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PULSE_CLIENT: paths.client, PULSE_REVEAL: JSON.stringify(args) } },
+      (error, stdout, stderr) => {
+        if (error) return reject(new Error(stderr.trim() || errorText(error)))
+        const reveal = cliResult(stdout)?.reveal
+        resolve(typeof reveal === 'object' && reveal !== null && (reveal as { navigated?: unknown }).navigated === true)
+      }
+    )
+  })
+}
+
 /**
- * Asks a paired server to open a worktree, as `orca worktree activate --environment <id> --worktree
- * identity:<key>` does. Returns false when the host is not a paired server (open it here instead); throws
- * when the server refuses. The server opens it in its own window, not this one.
+ * Shows a worktree of a paired server in THIS window, attached to the server's live session, as clicking it
+ * in Orca's own left sidebar does: it picks the pane of the worktree's agent (or its last-active terminal)
+ * and asks this machine's Orca to reveal it under the server's host id (`runtime:<environment id>`).
  */
-export async function openRemote(hostId: string, identityKey: string | null): Promise<boolean> {
+async function revealHere(cli: string, host: HostInfo, workspaceId: string, identityKey: string | null): Promise<boolean> {
+  const ps = cliResult(await runCli(cli, ['worktree', 'ps', '--limit', '1000', ...reach(host.id)], REMOTE_TIMEOUT_MS))
+  const row = Array.isArray(ps?.worktrees) ? ps.worktrees.find((entry: unknown) => typeof entry === 'object' && entry !== null && (entry as { worktreeId?: unknown }).worktreeId === workspaceId) : undefined
+  let pane = pickSessionPane(row, [])
+  if (!pane) {
+    const listed = cliResult(await runCli(cli, ['terminal', 'list', '--worktree', identityKey ? `identity:${identityKey}` : `id:${workspaceId}`, ...reach(host.id)], REMOTE_TIMEOUT_MS))
+    pane = pickSessionPane(null, listed?.terminals)
+  }
+  if (!pane) return false
+  return revealLocally(cli, { worktreeId: workspaceId, tabId: pane.tabId, leafId: pane.leafId, executionHostId: `runtime:${encodeURIComponent(host.id)}` })
+}
+
+/**
+ * Opens a worktree of a paired server. First in this window (`revealHere`); when that cannot be done (the
+ * worktree has no session to show, or Orca refuses), it asks the server to open it in its own window, as `orca
+ * worktree activate --environment <id> --worktree identity:<key>` does. Returns 'here', 'server', or null when the
+ * host is not a paired server (open it here as usual); throws when the server refuses too.
+ */
+export async function openRemote(orca: OrcaWorkerApi, hostId: string, workspaceId: string, identityKey: string | null): Promise<'here' | 'server' | null> {
   const host = knownHosts.find((candidate) => candidate.id === hostId)
-  if (!host || host.kind !== 'environment' || !workingCli) return false
+  if (!host || host.kind !== 'environment' || !workingCli) return null
+  try {
+    if (await revealHere(workingCli, host, workspaceId, identityKey)) return 'here'
+    orca.log(`${host.name}: nothing to show in this window for ${workspaceId}`)
+  } catch (error: unknown) {
+    orca.log(`${host.name}: could not show ${workspaceId} in this window: ${errorText(error)}`)
+  }
   if (!identityKey) throw new Error('the worktree has no identity to open it by')
   const answer = cliResult(await runCli(workingCli, ['worktree', 'activate', ...reach(host.id), '--worktree', `identity:${identityKey}`], REMOTE_TIMEOUT_MS))
   if (!answer) throw new Error(`${host.name} did not open the worktree`)
-  return true
+  return 'server'
 }

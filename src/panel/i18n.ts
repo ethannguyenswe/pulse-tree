@@ -36,7 +36,7 @@ const EN = {
   hostOfflineWord: 'offline',
   hostOffline: (host: string, name: string) => `${host} is offline, so ${name} cannot be opened.`,
   openedRemote: (host: string, name: string) =>
-    `${name} was opened in ${host}’s own Orca window. A worktree on another host does not open in this one.`,
+    `${name} could not be shown in this window, so ${host} opened it in its own Orca window.`,
   noWorktreesMatch: 'No worktrees match',
   noStatusSource: 'Agent status is unavailable, so the status filter is hidden.',
   hostLocal: 'this computer'
@@ -77,7 +77,7 @@ const ZH: Strings = {
   hostOnline: '在线',
   hostOfflineWord: '离线',
   hostOffline: (host, name) => `${host} 已离线，无法打开 ${name}。`,
-  openedRemote: (host, name) => `${name} 已在 ${host} 自己的 Orca 窗口中打开。其他主机上的工作区不会在本窗口打开。`,
+  openedRemote: (host, name) => `${name} 无法在本窗口显示，已由 ${host} 在它自己的 Orca 窗口中打开。`,
   noWorktreesMatch: '没有匹配的工作区',
   noStatusSource: '读取不到 agent 状态，已隐藏状态筛选。',
   hostLocal: '本机'

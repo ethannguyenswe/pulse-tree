@@ -300,8 +300,9 @@ These settle §8 and override earlier sections where they differ.
 8. **Opening a remote worktree:** try `orca worktree activate --environment <name> --worktree
    identity:<key>`; if that cannot open it here, show a notification naming the host. Reconnect only
    if a command for it exists.
-   Outcome (2026-12-01): a paired server's worktree cannot be opened in this window by any plugin-reachable
-   path; see the last section of `data-findings.md`. The server's window opens and the notification says so.
+   Outcome (2026-12-01): the worker reveals the server's agent session in this window through the local
+   `terminal.reveal` call; only if that fails does the server's window open and the notification say so. See
+   the last section of `data-findings.md`.
 9. **Phases:** 1 toolbar + icon colours; 2 status for the local host (events, filter, attention bar,
    Jump); 3 hosts (SSH and paired servers, remote status polling, offline state); 4 version `0.3.0`
    and README (EN + ZH, permissions table gains `agent:read`). One commit each, sequential.

@@ -9,9 +9,12 @@ _Avoid_: workspace (except when referring to Orca's own API names)
 **Project**: A Git repository or plain folder Orca knows, holding one or more Worktrees.
 _Avoid_: repo (in user-facing text)
 
-**Agent status**: What a Worktree's agents need from the user, taken from its most urgent agent. Exactly one of Needs you, Working, Done, Idle.
+**Agent session**: One coding agent (Claude, Codex, …) running in a Worktree on its Host, with a terminal or chat the user can watch and prompt. A Worktree holds zero or more Agent sessions. Opening a Worktree in Pulse Tree means showing its Agent sessions in this Orca window, wherever the Host is.
+_Avoid_: worker (Orca's left panel label, and the orchestration term), agent (alone, when the running session is meant)
 
-**Needs you**: An agent in the Worktree is blocked on the user: Orca itself says it is waiting for the user: an agent `blocked` or `waiting` (a permission prompt, a question). A failed or interrupted agent is not Needs you, as in Orca. The only status shown in amber.
+**Agent status**: What a Worktree's Agent sessions need from the user, taken from its most urgent one. Exactly one of Needs you, Working, Done, Idle.
+
+**Needs you**: An Agent session in the Worktree is blocked on the user: Orca itself says it is waiting for the user: `blocked` or `waiting` (a permission prompt, a question). A failed or interrupted session is not Needs you, as in Orca. The only status shown in amber.
 _Avoid_: blocked, waiting, attention
 
 **Working**: An agent in the Worktree is running.

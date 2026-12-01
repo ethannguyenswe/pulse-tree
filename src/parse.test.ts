@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRow, withStatus, type AgentReport, type StatusReport } from './parse'
+import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRow, pickSessionPane, splitPaneKey, withStatus, type AgentReport, type StatusReport } from './parse'
 
 const NOW = 1_800_000_000_000
 
@@ -253,4 +253,38 @@ test('a worktree carries its host and the identity a paired server opens it by',
   const bare = parseCliWorktree({ id: 'r::/p', repoId: 'r', path: '/p' })
   assert.equal(bare?.hostId, 'local')
   assert.equal(bare?.identityKey, null)
+})
+
+// ---------------------------------------------------------------- opening a session here
+
+test('a pane key splits at its last colon into the tab and the leaf', () => {
+  assert.deepEqual(splitPaneKey('structured-agent-session-claude_3a13:122d54f4-1639'), {
+    tabId: 'structured-agent-session-claude_3a13',
+    leafId: '122d54f4-1639'
+  })
+  assert.deepEqual(splitPaneKey('a:b:c'), { tabId: 'a:b', leafId: 'c' })
+  for (const bad of ['nocolon', ':leaf', 'tab:', '', null, 7]) assert.equal(splitPaneKey(bad), null)
+})
+
+test('the session to show is the pane of the live, then latest, agent; else the terminal that wrote last', () => {
+  const row = {
+    agents: [
+      { state: 'done', paneKey: 't1:l1', updatedAt: 900 },
+      { state: 'working', paneKey: 't2:l2', updatedAt: 100 },
+      { state: 'working', paneKey: 't3:l3', updatedAt: 500 },
+      { state: 'blocked', paneKey: 'no-pane-key', updatedAt: 999 }
+    ]
+  }
+  assert.deepEqual(pickSessionPane(row, []), { tabId: 't3', leafId: 'l3' })
+  assert.deepEqual(pickSessionPane({ agents: [{ state: 'done', paneKey: 't1:l1', updatedAt: 900 }, { state: 'done', paneKey: 't9:l9', updatedAt: 950 }] }, []), { tabId: 't9', leafId: 'l9' })
+  const terminals = [
+    { tabId: 'a', leafId: 'x', lastOutputAt: null },
+    { tabId: 'b', leafId: 'y', lastOutputAt: 40 },
+    { tabId: 'c' },
+    'junk'
+  ]
+  assert.deepEqual(pickSessionPane({ agents: [] }, terminals), { tabId: 'b', leafId: 'y' })
+  assert.deepEqual(pickSessionPane(null, terminals), { tabId: 'b', leafId: 'y' })
+  assert.equal(pickSessionPane({ agents: [] }, []), null)
+  assert.equal(pickSessionPane(undefined, undefined), null)
 })

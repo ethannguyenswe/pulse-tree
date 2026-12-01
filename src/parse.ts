@@ -320,3 +320,47 @@ export function withStatus(
     return { ...worktree, status, statusSince: since }
   })
 }
+
+// ---------------------------------------------------------------- opening a session here
+
+/** One pane of an Agent session (a chat or a terminal) that this window can be asked to reveal. */
+export interface SessionPane {
+  readonly tabId: string
+  readonly leafId: string
+}
+
+/** A pane key is `<tabId>:<leafId>`; the leaf is a UUID, so the last colon splits it. */
+export function splitPaneKey(paneKey: unknown): SessionPane | null {
+  if (typeof paneKey !== 'string') return null
+  const cut = paneKey.lastIndexOf(':')
+  return cut > 0 && cut < paneKey.length - 1 ? { tabId: paneKey.slice(0, cut), leafId: paneKey.slice(cut + 1) } : null
+}
+
+const LIVE_AGENT_STATES = new Set(['working', 'blocked', 'waiting'])
+
+/**
+ * The Agent session to show when a worktree of a paired server is opened: the pane of its most recently
+ * active agent, one that is working or waiting before a finished one (from the worktree's `ps` row), else
+ * the terminal that wrote last (from `terminal list`). Null when the worktree has neither.
+ */
+export function pickSessionPane(psRow: unknown, terminals: unknown): SessionPane | null {
+  const agents = (isObject(psRow) && Array.isArray(psRow.agents) ? psRow.agents : [])
+    .filter(isObject)
+    .map((agent) => ({
+      pane: splitPaneKey(agent.paneKey),
+      live: typeof agent.state === 'string' && LIVE_AGENT_STATES.has(agent.state),
+      at: time(agent.updatedAt) ?? 0
+    }))
+    .filter((agent): agent is { pane: SessionPane; live: boolean; at: number } => agent.pane !== null)
+    .sort((a, b) => Number(b.live) - Number(a.live) || b.at - a.at)
+  if (agents.length > 0) return agents[0].pane
+  const panes = (Array.isArray(terminals) ? terminals : [])
+    .filter(isObject)
+    .flatMap((terminal) => {
+      const tabId = str(terminal.tabId)
+      const leafId = str(terminal.leafId)
+      return tabId && leafId ? [{ pane: { tabId, leafId }, at: time(terminal.lastOutputAt) ?? 0 }] : []
+    })
+    .sort((a, b) => b.at - a.at)
+  return panes.length > 0 ? panes[0].pane : null
+}

@@ -4,7 +4,7 @@ declare module 'node:child_process' {
   export function execFile(
     file: string,
     args: readonly string[],
-    options: { timeout?: number; maxBuffer?: number },
+    options: { timeout?: number; maxBuffer?: number; env?: Record<string, string | undefined> },
     callback: (error: Error | null, stdout: string, stderr: string) => void
   ): unknown
 }
@@ -21,4 +21,4 @@ declare module 'node:path' {
   export function join(...segments: string[]): string
 }
 
-declare const process: { readonly execPath: string }
+declare const process: { readonly execPath: string; readonly env: Record<string, string | undefined> }

@@ -523,8 +523,9 @@ function notify(title: string, body: string): void {
 }
 
 /**
- * Opens a worktree. One on an offline host only shows a notification. One on a paired server is opened by
- * that server, in its own window, so this one stays where it is and says so.
+ * Opens a worktree. One on an offline host only shows a notification. One on a paired server is shown in this
+ * window, attached to the server's live session; if that fails the server opens it in its own window and this
+ * one says so.
  */
 async function open(node: TreeNode): Promise<void> {
   const workspaceId = node.workspaceId
@@ -537,7 +538,9 @@ async function open(node: TreeNode): Promise<void> {
   if (host?.hostKind !== 'environment') setState({ currentWorkspaceId: workspaceId })
   try {
     const result = await orca.plugin.request('tree.open', { workspaceId, hostId: node.hostId ?? undefined, identityKey: node.identityKey })
+    // Only when this window could not show it does the server open it in its own window, and the user is told.
     if (result.remote && host) notify(host.label, t.openedRemote(host.label, node.label))
+    else if (host?.hostKind === 'environment') setState({ currentWorkspaceId: workspaceId })
   } catch (error: unknown) {
     notify(t.openFailed, errorText(error))
   }
