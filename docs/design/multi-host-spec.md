@@ -1,6 +1,7 @@
 # Pulse Tree — multi-host & agent status: design spec
 
-Status: approved design, not yet implemented.
+Status: approved design, not yet implemented. Phase 0 done: see [`data-findings.md`](data-findings.md).
+Decisions from the 2026-12-01 review are in §9 and override anything above them. Terms: [`GLOSSARY.md`](../../GLOSSARY.md).
 Visual reference: [`multi-host-prototype.html`](multi-host-prototype.html) — open it in a browser; every control works.
 Prompts for coding agents, one per phase: [`agent-prompts.md`](agent-prompts.md).
 
@@ -76,9 +77,9 @@ export type WorktreeStatus = 'needs' | 'working' | 'done' | 'idle'
 export interface HostInfo {
   readonly id: string
   readonly name: string            // "Local Mac", "build-01"
-  readonly kind: 'local' | 'remote' // picks the laptop or server icon
+  readonly kind: 'local' | 'ssh' | 'environment' // laptop icon for local, server icon otherwise
   readonly online: boolean
-  readonly detail: string | null    // e.g. "ssh · 18 ms"; offline rows show "offline · 12m"
+  readonly detail: string | null    // "local", "ssh", "server · 172.16.1.30"; offline rows show "offline · 12m"
   readonly lastSeenAt: number | null
 }
 
@@ -267,3 +268,39 @@ One commit per phase; do not mix phases.
 2. Should the local machine always come first, with the rest sorted by name? Or by number of `needs`?
 3. Should the attention bar count offline hosts' last-known `needs`? (Spec: no.)
 4. Is a desktop notification wanted when a worktree enters `needs`? (Not in scope; `notifications:show` is already granted.)
+
+## 9. Decisions (2026-12-01 review)
+
+These settle §8 and override earlier sections where they differ.
+
+1. **Scope.** This spec and the prototype are the design. Status-based visibility is **only** the
+   Status filter (§6.5) plus the Expand/Collapse-all toggle (§6.1). Nothing expands or collapses on
+   its own because of status; there is no "focus" mode and no "attention-worthy" set. Amber is for
+   `needs` only.
+2. **Done** = an agent finished and the worktree is unread, as Orca does it; reading turns it `idle`.
+3. **Status mapping** is the table in `data-findings.md`: `failed` and `interrupted` count as `needs`,
+   `unconfirmed` as `idle`.
+4. **Host order:** local first, then by name; stable, never reordered by status. The host level always
+   renders, even with one host. An SSH host that is not connected and has no worktrees still shows,
+   as a collapsed offline host.
+5. **Host detail** has no latency (Orca has none): `local`, `ssh`, `server · <name>`; offline rows
+   `offline · <ago>`.
+6. **Attention bar** ignores offline hosts. No desktop notifications in this round.
+7. **Live updates, no manual refresh needed.**
+   - Data comes from the CLI for every host (`agent list`, `worktree ps`, `worktree list`, with
+     `--environment <name>` for paired servers), and the panel also listens to
+     `agent.status.changed`, `workspace.created/removed/changed` so local and SSH changes show at once.
+     Add the `agent:read` capability and `contributes.events` to the manifest.
+   - Paired servers have no events: while the panel is visible it asks again every 5 s; it stops
+     while hidden.
+   - An update replaces only what changed: scroll position, selection, focus and collapse state stay;
+     the tree must not flash or rebuild visibly.
+   - The Refresh button stays as a manual fallback.
+8. **Opening a remote worktree:** try `orca worktree activate --environment <name> --worktree
+   identity:<key>`; if that cannot open it here, show a notification naming the host. Reconnect only
+   if a command for it exists.
+9. **Phases:** 1 toolbar + icon colours; 2 status for the local host (events, filter, attention bar,
+   Jump); 3 hosts (SSH and paired servers, remote status polling, offline state); 4 version `0.3.0`
+   and README (EN + ZH, permissions table gains `agent:read`). One commit each, sequential.
+10. **Verification:** besides §7's checks, load the plugin with `orca plugin dev watch .` in the
+    running Orca (approving its permissions) and check the panel against the prototype.
