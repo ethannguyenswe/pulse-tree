@@ -63,7 +63,12 @@ as `active`, so **Done must come from the agent rows plus `unread`**.
 - Rows fetched with `--environment` say `hostId:"local"` from that server's view: the plugin must tag
   them with the environment's host id. Their paths are the remote machine's paths.
 - `workspace.open` activates on the local runtime only. `orca worktree activate --environment X
-  --worktree identity:<key>` asks that server to open it; whether it shows in this window is unverified.
+  --worktree identity:<key>` asks that server to open it. Verified live (Phase 3): it answers
+  `activated:true, hostWindow:"requested"`; the worktree opens in the **server's own window**, not in this
+  one (this window's focused workspace does not change).
+- No command reconnects a host: `orca --help`, `orca host --help` and `orca environment --help` offer
+  list/name/rm (host) and add/list/show/rm/status/update/rollback/recover/stop/forget/cancel-stop (environment) only.
+  Pulse Tree therefore shows no Reconnect button.
 - No "hosts changed" event; poll.
 
 ## Status mapping (decided)
@@ -81,4 +86,4 @@ A worktree's status is its most urgent agent: needs > working > done > idle.
 
 1. Live shape of `workspace.list {includeStatus}` (does it reject the newer states?).
 2. Whether `agent.status.changed` fires for SSH hosts (paired servers: assume not, poll).
-3. Opening a paired-server worktree into this window.
+3. ~~Opening a paired-server worktree into this window~~: answered above (it opens in the server's window).

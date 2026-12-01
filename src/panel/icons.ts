@@ -1,6 +1,6 @@
 // Small line icons in the style of VS Code's codicons, built as SVG elements (never from strings
 // that hold data, so labels can never inject markup).
-import type { TreeNodeKind, WorktreeStatus } from '../types'
+import type { HostKind, TreeNodeKind, WorktreeStatus } from '../types'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
@@ -19,7 +19,10 @@ const PATHS = {
   expandAll: ['M5 6l3-3 3 3', 'M5 10l3 3 3-3'],
   // Three lines getting shorter: the status filter.
   filter: ['M2 4h12', 'M4 8h8', 'M6 12h4'],
-  sidebar: ['M2 3h12v10H2z', 'M6 3v10']
+  sidebar: ['M2 3h12v10H2z', 'M6 3v10'],
+  // A host: a laptop for this machine, a server rack for an SSH target or a paired server.
+  laptop: ['M3.5 3.5h9v7h-9z', 'M1.5 12.5h13'],
+  server: ['M2.5 2.5h11v4.5h-11z', 'M2.5 9h11v4.5h-11z', 'M5 4.75h.01', 'M5 11.25h.01']
 } as const
 
 export type IconName = keyof typeof PATHS
@@ -51,7 +54,8 @@ export function icon(name: IconName): SVGSVGElement {
   return svg
 }
 
-export function kindIcon(kind: TreeNodeKind, expanded: boolean): SVGSVGElement {
+export function kindIcon(kind: TreeNodeKind, expanded: boolean, hostKind: HostKind | null = null): SVGSVGElement {
+  if (kind === 'host') return icon(hostKind === 'local' ? 'laptop' : 'server')
   if (kind === 'folder') return icon(expanded ? 'folderOpen' : 'folder')
   if (kind === 'home') return icon('home')
   if (kind === 'repo') return icon('repo')

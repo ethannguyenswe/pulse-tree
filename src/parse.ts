@@ -1,6 +1,6 @@
 // Validates what the `orca` CLI and the plugin host answer. Both are outside this plugin, so every
 // field is checked before use and a malformed entry is dropped instead of breaking the tree.
-import type { RepoInfo, WorktreeInfo, WorktreeStatus } from './types'
+import type { HostInfo, RepoInfo, WorktreeInfo, WorktreeStatus } from './types'
 
 type Json = Record<string, unknown>
 
@@ -61,9 +61,48 @@ export function parseCliWorktree(value: unknown): WorktreeInfo | null {
     pinned: bool(value.isPinned),
     archived: bool(value.isArchived),
     hostId: str(value.hostId) ?? LOCAL_HOST,
+    identityKey: isObject(value.identity) ? str(value.identity.key) : null,
     status: null,
     statusSince: null
   }
+}
+
+// ---------------------------------------------------------------- hosts
+
+/** One entry of `orca host list --json`; null when it is not a machine this panel understands. */
+export function parseHost(value: unknown): HostInfo | null {
+  if (!isObject(value)) return null
+  const id = str(value.id)
+  if (!id) return null
+  if (value.kind === 'local') {
+    return { id, name: str(value.machineName) ?? str(value.name) ?? id, kind: 'local', online: true, detail: 'local', lastSeenAt: null }
+  }
+  const name = str(value.name) ?? id
+  if (value.kind === 'ssh') return { id, name, kind: 'ssh', online: value.connected === true, detail: 'ssh', lastSeenAt: null }
+  // A paired server counts as online until a fetch from it fails or its status says otherwise.
+  if (value.kind === 'environment') return { id, name, kind: 'environment', online: true, detail: `server · ${name}`, lastSeenAt: null }
+  return null
+}
+
+/** The machines of an `orca host list --json` answer, or null when the answer is not a successful one. */
+export function parseHosts(stdout: string): HostInfo[] | null {
+  const result = cliResult(stdout)
+  if (!result || !Array.isArray(result.hosts)) return null
+  return parseList(result.hosts, parseHost)
+}
+
+/**
+ * Whether `orca status --environment <id> --json` says the paired server is connected: true when its
+ * runtime is reachable and connected, false when it says otherwise, null when the answer is unusable.
+ */
+export function parseConnection(stdout: string): boolean | null {
+  const result = cliResult(stdout)
+  const runtime = result && isObject(result.runtime) ? result.runtime : null
+  if (!runtime) return null
+  if (runtime.reachable === false) return false
+  const state = str(runtime.connectionState)
+  if (state !== null) return state === 'connected' && runtime.reachable !== false
+  return runtime.reachable === true ? true : null
 }
 
 export function parseList<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
@@ -133,6 +172,7 @@ export function fromHostWorkspaces(workspaces: readonly HostWorkspace[]): {
         pinned: false,
         archived: false,
         hostId: LOCAL_HOST,
+        identityKey: null,
         status: null,
         statusSince: null
       })

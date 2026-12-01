@@ -1,7 +1,7 @@
 // Turns Orca's flat project and workspace lists into a folder tree, the way VS Code's explorer
 // shows nested folders: shared parent folders become collapsible nodes, a chain of single-child
 // folders is compacted into one row ("~/Desktop/work"), and child worktrees nest under their parent.
-import type { RepoInfo, TreeNode, WorktreeInfo } from './types'
+import type { HostInfo, RepoInfo, TreeNode, WorktreeInfo } from './types'
 
 const BRANCH_PREFIX = 'refs/heads/'
 
@@ -35,7 +35,7 @@ function byLabel(a: TreeNode, b: TreeNode): number {
   return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' })
 }
 
-const KIND_ORDER: Record<TreeNode['kind'], number> = { folder: 0, home: 1, repo: 1, worktree: 2 }
+const KIND_ORDER: Record<TreeNode['kind'], number> = { host: 0, folder: 0, home: 1, repo: 1, worktree: 2, empty: 3 }
 
 /** Folders first, then projects, each alphabetical: the order VS Code uses. */
 function sortNodes(nodes: readonly TreeNode[]): TreeNode[] {
@@ -55,6 +55,9 @@ function worktreeDetail(worktree: WorktreeInfo): string | null {
   return branch && branch !== worktree.name ? branch : null
 }
 
+/** The host-only fields, empty on every node that is not a host. */
+const NOT_A_HOST = { hostKind: null, online: null, lastSeenAt: null } as const
+
 function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[]): TreeNode {
   const children = all
     .filter((candidate) => candidate.parentId === worktree.id)
@@ -71,6 +74,8 @@ function worktreeNode(worktree: WorktreeInfo, all: readonly WorktreeInfo[]): Tre
     branch: shortBranch(worktree.branch),
     unread: worktree.unread,
     hostId: worktree.hostId,
+    ...NOT_A_HOST,
+    identityKey: worktree.identityKey,
     status: worktree.status,
     statusSince: worktree.statusSince,
     children
@@ -107,6 +112,8 @@ export function repoNode(repo: RepoInfo, worktrees: readonly WorktreeInfo[], hom
       branch,
       unread: only.unread,
       hostId: only.hostId,
+      ...NOT_A_HOST,
+      identityKey: only.identityKey,
       status: only.status,
       statusSince: only.statusSince,
       children: []
@@ -119,6 +126,8 @@ export function repoNode(repo: RepoInfo, worktrees: readonly WorktreeInfo[], hom
     workspaceName: null,
     branch: null,
     hostId: null,
+    ...NOT_A_HOST,
+    identityKey: null,
     status: null,
     statusSince: null
   }
@@ -194,6 +203,8 @@ function folderNodes(trie: FolderTrie, context: LabelContext, topLevel: boolean)
       branch: null,
       unread: hasUnread(children),
       hostId: null,
+      ...NOT_A_HOST,
+      identityKey: null,
       status: null,
       statusSince: null,
       children
@@ -227,4 +238,82 @@ export function buildTree(
   const rootAboveHome =
     home !== null && root.length < homeParts.length && root.every((segment, index) => homeParts[index] === segment)
   return folderNodes(trie, { absolute, home, rootAboveHome }, true)
+}
+
+// ---------------------------------------------------------------- hosts
+
+/** The key of a host's own row. */
+export function hostKey(hostId: string): string {
+  return `host:${hostId}`
+}
+
+/** A child key made specific to a host, so the same project on two hosts never shares collapse state or a colour. */
+export function prefixKey(hostId: string, key: string): string {
+  return `${hostKey(hostId)}/${key}`
+}
+
+/**
+ * A stored key in its host-prefixed form. Keys written before hosts existed (`dir:`, `repo:`, `wt:`)
+ * belonged to this machine; keys that already carry a host pass through, so migrating twice changes nothing.
+ */
+export function migrateKey(key: string): string {
+  return key.startsWith('host:') ? key : prefixKey('local', key)
+}
+
+function prefixed(node: TreeNode, hostId: string): TreeNode {
+  return { ...node, key: prefixKey(hostId, node.key), children: node.children.map((child) => prefixed(child, hostId)) }
+}
+
+/** What one host shows: its projects and worktrees, as the folder tree `buildTree` makes. */
+export interface HostContent {
+  readonly host: HostInfo
+  readonly repos: readonly RepoInfo[]
+  readonly worktrees: readonly WorktreeInfo[]
+}
+
+/**
+ * A host's row with its folders, projects and worktrees below. Every key below it is prefixed with the
+ * host's key. Only this machine's paths are shown relative to `home`; a remote one has its own.
+ */
+export function hostNode(content: HostContent, home: string | null): TreeNode {
+  const { host } = content
+  const children = buildTree(content.repos, content.worktrees, host.kind === 'local' ? home : null).map((node) =>
+    prefixed(node, host.id)
+  )
+  return {
+    key: hostKey(host.id),
+    kind: 'host',
+    label: host.name,
+    detail: host.detail,
+    path: host.name,
+    workspaceId: null,
+    workspaceName: null,
+    branch: null,
+    unread: hasUnread(children),
+    hostId: host.id,
+    hostKind: host.kind,
+    online: host.online,
+    lastSeenAt: host.lastSeenAt,
+    identityKey: null,
+    status: null,
+    statusSince: null,
+    children
+  }
+}
+
+/** Local first, then by name; never by status, so rows do not jump when an agent changes state. */
+export function compareHosts(a: TreeNode, b: TreeNode): number {
+  const aLocal = a.hostKind === 'local'
+  if (aLocal !== (b.hostKind === 'local')) return aLocal ? -1 : 1
+  return byLabel(a, b) || a.key.localeCompare(b.key)
+}
+
+/** The tree: one host node per machine, always, even when there is only one. */
+export function buildHostTree(contents: readonly HostContent[], home: string | null): TreeNode[] {
+  return contents.map((content) => hostNode(content, home)).sort(compareHosts)
+}
+
+/** The tree with a host's node replaced by a fresh one (or added), keeping the host order. */
+export function withHostNode(nodes: readonly TreeNode[], node: TreeNode): TreeNode[] {
+  return [...nodes.filter((existing) => existing.key !== node.key), node].sort(compareHosts)
 }

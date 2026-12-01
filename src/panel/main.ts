@@ -1,6 +1,7 @@
 // The panel: a VS Code-style project tree with indent guides. Orca wraps this module in a page.
 import type {} from 'orca/frame'
 import '../protocol'
+import { withHostNode } from '../tree'
 import { STATUSES, type ProjectTree, type TreeNode, type WorktreeStatus } from '../types'
 import { statusName, strings } from './i18n'
 import { icon, setIcon, statusGlyph, type IconName } from './icons'
@@ -10,6 +11,8 @@ import {
   containerKeys,
   focusedWorkspaceId,
   jumpPosition,
+  migrateCollapsed,
+  migrateColors,
   navigate,
   needsHosts,
   needsKeys,
@@ -35,6 +38,8 @@ const COLORS_KEY = 'colors'
 const STATUS_FILTER_KEY = 'statusFilter'
 const RELOAD_DELAY_MS = 400
 const AGE_TICK_MS = 30_000
+/** How often paired servers, which have no events, are asked again while the panel is visible. */
+const REMOTE_POLL_MS = 5_000
 
 interface State {
   readonly tree: ProjectTree | null
@@ -332,6 +337,7 @@ function render(reveal = false): void {
       activeGuideKey: activeGuideKey(rows, state.selectedKey),
       hasStatus: state.tree.hasStatus,
       now: Date.now(),
+      hostNames: new Map(state.tree.nodes.flatMap((node) => (node.kind === 'host' && node.hostId ? [[node.hostId, node.label] as const] : []))),
       reveal
     },
     t
@@ -433,13 +439,51 @@ function setSpinning(spinning: boolean): void {
 
 let inflight = false
 let queued = false
+let wantRemote = false
+
+/** The tree with one paired server's fresh node swapped in; the rest of the tree is untouched. */
+function applyRemote(node: TreeNode): void {
+  const tree = state.tree
+  if (!tree) return
+  const old = tree.nodes.find((existing) => existing.key === node.key)
+  // `lastSeenAt` moves on every answer from a reachable server; only a real change should redraw.
+  if (old && JSON.stringify({ ...old, lastSeenAt: null }) === JSON.stringify({ ...node, lastSeenAt: null }) && old.online === node.online) return
+  const counts = statusCounts(node.children)
+  const hasStatus = tree.hasStatus || STATUSES.some((status) => counts[status] > 0)
+  setState({ tree: { ...tree, nodes: withHostNode(tree.nodes, node), hasStatus } })
+}
+
+const remoteJobs = new Map<string, Promise<void>>()
+
+/** Asks one paired server again; a request already running for it is shared, never doubled. */
+function refreshHost(hostId: string): Promise<void> {
+  const running = remoteJobs.get(hostId)
+  if (running) return running
+  const job = orca.plugin
+    .request('tree.remote', { hostId })
+    .then(({ node }) => applyRemote(node))
+    .catch(() => undefined)
+    .finally(() => remoteJobs.delete(hostId))
+  remoteJobs.set(hostId, job)
+  return job
+}
+
+/** Every paired server at once, each landing as soon as it answers, so a slow one never holds up the rest. */
+async function refreshRemote(): Promise<void> {
+  const environments = (state.tree?.hosts ?? []).filter((host) => host.kind === 'environment')
+  await Promise.all(environments.map((host) => refreshHost(host.id)))
+}
 
 /**
  * Loads the tree and redraws what changed. Only the Refresh button spins: an update from an event
  * is silent. A request that arrives while one is running waits for it, so answers never overtake each other.
+ * A manual refresh also asks every paired server again.
  */
 async function reload(manual = false): Promise<void> {
-  if (manual) setSpinning(true)
+  if (manual) {
+    setSpinning(true)
+    wantRemote = true
+  }
   if (inflight) {
     queued = true
     return
@@ -448,6 +492,10 @@ async function reload(manual = false): Promise<void> {
   try {
     const tree = await orca.plugin.request('tree.load')
     setState({ tree, error: null, ...syncFocused(tree, state.focused) })
+    if (wantRemote) {
+      wantRemote = false
+      await refreshRemote()
+    }
   } catch (error: unknown) {
     setState({ error: errorText(error) })
   } finally {
@@ -470,12 +518,28 @@ function reloadSoon(): void {
   }, RELOAD_DELAY_MS)
 }
 
-async function open(workspaceId: string): Promise<void> {
-  setState({ currentWorkspaceId: workspaceId })
+function notify(title: string, body: string): void {
+  void orca.host.call('notifications.show', { title, body }).catch(() => undefined)
+}
+
+/**
+ * Opens a worktree. One on an offline host only shows a notification. One on a paired server is opened by
+ * that server, in its own window, so this one stays where it is and says so.
+ */
+async function open(node: TreeNode): Promise<void> {
+  const workspaceId = node.workspaceId
+  if (!workspaceId) return
+  const host = state.tree?.nodes.find((candidate) => candidate.kind === 'host' && candidate.hostId === node.hostId)
+  if (host?.online === false) {
+    notify(host.label, t.hostOffline(host.label, node.label))
+    return
+  }
+  if (host?.hostKind !== 'environment') setState({ currentWorkspaceId: workspaceId })
   try {
-    await orca.plugin.request('tree.open', { workspaceId })
+    const result = await orca.plugin.request('tree.open', { workspaceId, hostId: node.hostId ?? undefined, identityKey: node.identityKey })
+    if (result.remote && host) notify(host.label, t.openedRemote(host.label, node.label))
   } catch (error: unknown) {
-    void orca.host.call('notifications.show', { title: t.openFailed, body: errorText(error) }).catch(() => undefined)
+    notify(t.openFailed, errorText(error))
   }
 }
 
@@ -490,7 +554,7 @@ async function toggleSidebar(): Promise<void> {
 /** Pressing a row: open its workspace, or open/close a folder. */
 function activate(row: Row): void {
   setState({ selectedKey: row.node.key })
-  if (row.node.workspaceId) void open(row.node.workspaceId)
+  if (row.node.workspaceId) void open(row.node)
   else if (row.expandable) toggle(row.node.key, !row.expanded)
 }
 
@@ -578,17 +642,31 @@ orca.on('agent.status.changed', reloadSoon)
 orca.on('workspace.created', reloadSoon)
 orca.on('workspace.removed', reloadSoon)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') reloadSoon()
+  if (document.visibilityState !== 'visible') return
+  reloadSoon()
+  void refreshRemote()
 })
+// Paired servers have no events: while the panel is visible they are asked again every few seconds.
+setInterval(() => {
+  if (document.visibilityState === 'visible' && !inflight) void refreshRemote()
+}, REMOTE_POLL_MS)
 
 async function start(): Promise<void> {
   render()
   try {
     const stored = await orca.storage.get(COLLAPSED_KEY)
     const keys = Array.isArray(stored) ? stored.filter((key): key is string => typeof key === 'string') : []
-    const colors = parseColors(await orca.storage.get(COLORS_KEY))
+    const storedColors = parseColors(await orca.storage.get(COLORS_KEY))
     const statuses = parseStatusFilter(await orca.storage.get(STATUS_FILTER_KEY))
-    state = { ...state, collapsed: new Set(keys), colors, statuses }
+    // Keys saved before hosts existed belonged to this machine: move them under its host, once.
+    const collapsed = migrateCollapsed(keys)
+    const colors = migrateColors(storedColors)
+    const failed = (error: unknown): void => setState({ error: errorText(error) })
+    if (collapsed.length !== keys.length || collapsed.some((key, index) => key !== keys[index])) {
+      orca.storage.set(COLLAPSED_KEY, collapsed).catch(failed)
+    }
+    if (Object.keys(colors).some((key) => !(key in storedColors))) orca.storage.set(COLORS_KEY, colors).catch(failed)
+    state = { ...state, collapsed: new Set(collapsed), colors, statuses }
   } catch (error: unknown) {
     state = { ...state, error: errorText(error) }
   }
@@ -596,6 +674,6 @@ async function start(): Promise<void> {
 }
 
 // Ages ("3m") move on while nothing else changes.
-setInterval(() => refreshAges(rows, Date.now()), AGE_TICK_MS)
+setInterval(() => refreshAges(rows, Date.now(), t), AGE_TICK_MS)
 
 void start()

@@ -1,14 +1,22 @@
 // The panel <-> worker contract, declared once: the panel and src/worker.ts both read it.
-import type { ProjectTree } from './types'
+import type { ProjectTree, TreeNode } from './types'
 
 export {}
 
 declare module 'orca' {
   interface PluginRequests {
-    /** Every project and workspace, as a folder tree. */
+    /** This machine and its SSH targets as a tree, plus the paired servers fetched so far. */
     'tree.load': { output: ProjectTree }
-    /** Shows a workspace in Orca, as clicking it in the left sidebar does. */
-    'tree.open': { input: { workspaceId: string }; output: { opened: boolean } }
+    /** Fetches one paired server now: its host row and worktrees. It has no events, so the panel polls. */
+    'tree.remote': { input: { hostId: string }; output: { node: TreeNode } }
+    /**
+     * Shows a workspace in Orca, as clicking it in the left sidebar does. For a worktree of a paired server
+     * it asks that server to open it, which happens in the server's own window: `remote` says so.
+     */
+    'tree.open': {
+      input: { workspaceId: string; hostId?: string; identityKey?: string | null }
+      output: { opened: boolean; remote: boolean }
+    }
     /** Shows or hides Orca's own left sidebar. */
     'sidebar.toggle': { output: { ran: boolean } }
   }

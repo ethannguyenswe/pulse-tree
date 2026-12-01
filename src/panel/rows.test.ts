@@ -6,6 +6,8 @@ import {
   containerKeys,
   focusedWorkspaceId,
   formatAge,
+  migrateCollapsed,
+  migrateColors,
   jumpPosition,
   navigate,
   needsHosts,
@@ -35,6 +37,10 @@ function node(key: string, children: TreeNode[] = [], fields: Partial<TreeNode> 
     branch: null,
     unread: false,
     hostId: null,
+    hostKind: null,
+    online: null,
+    lastSeenAt: null,
+    identityKey: null,
     status: null,
     statusSince: null,
     children,
@@ -278,4 +284,86 @@ test('the age label uses the largest whole unit', () => {
   assert.equal(formatAge(now - 90 * 60_000, now), '1h')
   assert.equal(formatAge(now - 49 * 3_600_000, now), '2d')
   assert.equal(formatAge(now + 5_000, now), '<1m')
+})
+
+// ---------------------------------------------------------------- hosts
+
+function hostNode(id: string, children: TreeNode[], fields: Partial<TreeNode> = {}): TreeNode {
+  return node(`host:${id}`, children, { kind: 'host', hostId: id, hostKind: 'ssh', online: true, workspaceId: null, workspaceName: null, ...fields })
+}
+
+function leaf(key: string, hostId: string, status: WorktreeStatus): TreeNode {
+  return node(key, [], { hostId, status })
+}
+
+const hosted = [
+  hostNode('local', [node('host:local/dir', [leaf('host:local/a', 'local', 'working')])], { hostKind: 'local' }),
+  hostNode('env', [leaf('host:env/b', 'env', 'needs')], { hostKind: 'environment' })
+]
+
+test('a host collapses on its own and keeps that state while a filter is active', () => {
+  const collapsed = new Set(['host:local'])
+  assert.deepEqual(keys(visibleRows(hosted, collapsed)), ['host:local', 'host:env', 'host:env/b'])
+  // The filter does not reopen the collapsed local host; the open `env` host has no match, so it says so.
+  assert.deepEqual(keys(visibleRows(hosted, collapsed, 'a')), ['host:local', 'host:env', 'host:env/empty'])
+  const folderCollapsed = new Set(['host:local/dir'])
+  assert.deepEqual(keys(visibleRows(hosted, folderCollapsed, 'a')).slice(0, 3), ['host:local', 'host:local/dir', 'host:local/a'])
+})
+
+test('an open host whose worktrees are all filtered out says so, and a collapsed one stays a single row', () => {
+  const rows = visibleRows(hosted, new Set(), 'nothing-matches-this')
+  assert.deepEqual(keys(rows), ['host:local', 'host:local/empty', 'host:env', 'host:env/empty'])
+  assert.equal(rows[1].node.kind, 'empty')
+  assert.equal(rows[0].expandable, true, 'the chevron stays so the host can still be collapsed')
+  const shut = visibleRows(hosted, new Set(['host:local', 'host:env']), 'nothing-matches-this')
+  assert.deepEqual(keys(shut), ['host:local', 'host:env'])
+  const byStatus = visibleRows(hosted, new Set(), '', new Set<WorktreeStatus>(['done']))
+  assert.deepEqual(keys(byStatus), ['host:local', 'host:local/empty', 'host:env', 'host:env/empty'])
+})
+
+test('rows under an offline host are marked offline, and the host row itself is', () => {
+  const down = [hostNode('gone', [leaf('host:gone/x', 'gone', 'needs')], { online: false }), hosted[0]]
+  const rows = visibleRows(down, new Set())
+  assert.deepEqual(rows.map((row) => row.offline), [true, true, false, false, false])
+})
+
+test('keyboard navigation includes host rows and skips the placeholder line', () => {
+  const rows = visibleRows(hosted, new Set(), 'nothing-matches-this')
+  assert.equal(navigate(rows, 'host:local', 'down').selectedKey, 'host:env')
+  assert.equal(navigate(rows, 'host:env', 'up').selectedKey, 'host:local')
+  assert.equal(navigate(rows, 'host:env', 'end').selectedKey, 'host:env')
+  const open = visibleRows(hosted, new Set())
+  assert.deepEqual(navigate(open, 'host:local/a', 'left').selectedKey, 'host:local/dir')
+  assert.deepEqual(navigate(open, 'host:local', 'left').toggle, { key: 'host:local', expanded: false })
+})
+
+test('the collapse-all toggle counts hosts as containers', () => {
+  assert.equal(anyExpanded(hosted, new Set(['host:local/dir', 'host:env'])), true, 'the local host itself is still open')
+  assert.equal(anyExpanded(hosted, new Set(['host:local/dir', 'host:env', 'host:local'])), false)
+  assert.deepEqual(containerKeys(hosted), ['host:local', 'host:local/dir', 'host:env'])
+})
+
+test('the attention bar counts online hosts only, and Jump goes to an online host first', () => {
+  const mixed = [hostNode('gone', [leaf('host:gone/x', 'gone', 'needs')], { online: false }), ...hosted]
+  assert.deepEqual(needsKeys(mixed), ['host:env/b'])
+  assert.deepEqual(needsHosts(mixed), ['env'])
+  const plan = planJump(mixed, null, new Set(['host:env']), new Set<WorktreeStatus>(['needs', 'working', 'done', 'idle']), '')
+  assert.equal(plan?.key, 'host:env/b')
+  assert.equal(plan?.collapsed.has('host:env'), false, 'Jump opens the host that holds the row')
+})
+
+test('the focused workspace is never a paired server’s worktree, so the same name there is no clash', () => {
+  const here = node('host:local/wt', [], { workspaceId: 'ws-1', workspaceName: 'main', branch: 'main' })
+  const there = node('host:env/wt', [], { workspaceId: 'ws-2', workspaceName: 'main', branch: 'main' })
+  const nodes = [hostNode('local', [here], { hostKind: 'local' }), hostNode('env', [there], { hostKind: 'environment' })]
+  assert.equal(focusedWorkspaceId(nodes, { displayName: 'main', branch: 'main' }, null), 'ws-1')
+})
+
+test('stored collapse state and colours migrate to the local host, keeping their values', () => {
+  assert.deepEqual(migrateCollapsed(['dir:/a', 'repo:r', 'host:ssh-1/repo:r', 'dir:/a']), ['host:local/dir:/a', 'host:local/repo:r', 'host:ssh-1/repo:r'])
+  assert.deepEqual(migrateCollapsed(migrateCollapsed(['dir:/a'])), ['host:local/dir:/a'])
+  assert.deepEqual(migrateColors({ 'wt:x': '#e5534b', 'host:local/dir:/a': '#57ab5a' }), {
+    'host:local/wt:x': '#e5534b',
+    'host:local/dir:/a': '#57ab5a'
+  })
 })

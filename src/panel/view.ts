@@ -2,10 +2,10 @@
 //
 // A redraw reuses the element of every row whose content did not change, so a status update leaves
 // scroll, focus, other rows and their animations alone instead of rebuilding the list.
-import type { WorktreeStatus } from '../types'
+import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
 import { statusName, type Strings } from './i18n'
 import { icon, kindIcon, statusGlyph } from './icons'
-import { formatAge, rollup, tintOf, type Row } from './rows'
+import { formatAge, rollup, statusCounts, tintOf, type Row } from './rows'
 import { BASE_PADDING, INDENT, guideOffset } from './style'
 
 export interface RowMarks {
@@ -16,6 +16,8 @@ export interface RowMarks {
   /** False when agent status is unavailable: rows then show the unread dot and no status column. */
   readonly hasStatus: boolean
   readonly now: number
+  /** Host id → the name its row shows, for the host named in a worktree row's aria-label. */
+  readonly hostNames: ReadonlyMap<string, string>
   /** Scroll the selected row into view (the selection moved), rather than leave the scroll where it is. */
   readonly reveal: boolean
 }
@@ -60,11 +62,38 @@ function statusColumn(status: WorktreeStatus, t: Strings): HTMLElement {
   return column
 }
 
-function ariaLabel(row: Row, t: Strings): string | null {
+function ariaLabel(row: Row, marks: RowMarks, t: Strings): string | null {
   const { node } = row
   if (node.status === null) return null
-  const host = node.hostId === null || node.hostId === 'local' ? t.hostLocal : node.hostId
+  const host = (node.hostId !== null ? marks.hostNames.get(node.hostId) : undefined) ?? t.hostLocal
   return [node.label, node.detail, statusName(t, node.status), host].filter(Boolean).join(', ')
+}
+
+/** `offline · 12m`, or just `offline` when the host was never seen. */
+function offlineText(node: TreeNode, now: number, t: Strings): string {
+  const ago = formatAge(node.lastSeenAt, now)
+  return ago ? t.offline(ago) : t.hostOfflineWord
+}
+
+/** A host's icon, laptop or server, with its connection dot at the bottom-right. */
+function hostIcon(node: TreeNode): HTMLElement {
+  const wrap = element('span', 'icon')
+  wrap.append(kindIcon('host', false, node.hostKind), element('i', node.online === false ? 'conn off' : 'conn on'))
+  return wrap
+}
+
+/** The summary of a host: one chip per status that has worktrees; zero counts are hidden. */
+function summaryChips(node: TreeNode, t: Strings): HTMLElement | null {
+  const counts = statusCounts(node.children)
+  const chips = element('span', 'chips')
+  for (const status of STATUSES) if (counts[status] > 0) chips.appendChild(chip(status, counts[status], t))
+  return chips.childElementCount > 0 ? chips : null
+}
+
+function hostAriaLabel(node: TreeNode, hasStatus: boolean, t: Strings): string {
+  const counts = statusCounts(node.children)
+  const parts = hasStatus ? STATUSES.filter((status) => counts[status] > 0).map((status) => `${statusName(t, status)}: ${counts[status]}`) : []
+  return [node.label, node.online === false ? t.hostOfflineWord : t.hostOnline, ...parts].join(', ')
 }
 
 function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
@@ -76,7 +105,8 @@ function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
     `kind-${node.kind}`,
     current ? 'current' : '',
     node.key === marks.selectedKey ? 'selected' : '',
-    status === 'needs' ? 'needs' : ''
+    status === 'needs' && !row.offline ? 'needs' : '',
+    row.offline ? 'offline' : ''
   ]
   const el = element('div', classes.filter(Boolean).join(' '))
   el.dataset.key = node.key
@@ -87,19 +117,35 @@ function rowElement(row: Row, marks: RowMarks, t: Strings): HTMLElement {
   if (row.expandable) el.setAttribute('aria-expanded', String(row.expanded))
   el.style.paddingLeft = `${BASE_PADDING + row.depth * INDENT}px`
   el.title = node.path
-  const label = status ? ariaLabel(row, t) : null
+  if (node.kind === 'empty') {
+    el.setAttribute('aria-disabled', 'true')
+    el.removeAttribute('aria-selected')
+    const note = element('span', 'label')
+    note.textContent = t.noWorktreesMatch
+    el.append(...guides(row, marks.activeGuideKey), note)
+    return el
+  }
+  const label = node.kind === 'host' ? hostAriaLabel(node, marks.hasStatus, t) : status ? ariaLabel(row, marks, t) : null
   if (label) el.setAttribute('aria-label', label)
   const tint = tintOf(row, marks.colors)
   if (tint) el.style.setProperty('--tint', tint)
 
   const twistie = element('span', 'twistie')
   if (row.expandable) twistie.appendChild(icon('chevron'))
-  const kind = element('span', 'icon')
-  kind.appendChild(kindIcon(node.kind, row.expanded))
+  const kind = node.kind === 'host' ? hostIcon(node) : element('span', 'icon')
+  if (node.kind !== 'host') kind.appendChild(kindIcon(node.kind, row.expanded))
   const text = element('span', 'label')
   text.textContent = node.label
   el.append(...guides(row, marks.activeGuideKey), twistie, kind, text)
 
+  if (node.kind === 'host') {
+    const detail = element('span', 'detail')
+    detail.textContent = node.online === false ? offlineText(node, marks.now, t) : node.detail
+    el.appendChild(detail)
+    const chips = marks.hasStatus ? summaryChips(node, t) : null
+    if (chips) el.appendChild(chips)
+    return el
+  }
   if (node.detail) {
     const detail = element('span', 'detail')
     detail.textContent = node.detail
@@ -131,6 +177,11 @@ function signature(row: Row, marks: RowMarks): string {
     node.path,
     node.status,
     node.hostId,
+    node.hostKind,
+    node.online,
+    row.offline,
+    node.kind === 'host' && marks.hasStatus ? statusCounts(node.children) : null,
+    node.kind === 'worktree' || node.workspaceId !== null ? (node.hostId !== null ? marks.hostNames.get(node.hostId) : null) : null,
     node.unread,
     node.workspaceId === marks.currentWorkspaceId && node.workspaceId !== null,
     node.key === marks.selectedKey,
@@ -147,8 +198,14 @@ function signature(row: Row, marks: RowMarks): string {
 const cache = new Map<string, { readonly el: HTMLElement; readonly sig: string }>()
 
 /** Sets the age label of every status row, from its `statusSince`; called after a redraw and as time passes. */
-export function refreshAges(rows: readonly Row[], now: number): void {
+export function refreshAges(rows: readonly Row[], now: number, t: Strings): void {
   for (const row of rows) {
+    if (row.node.kind === 'host' && row.node.online === false) {
+      const detail = cache.get(row.node.key)?.el.querySelector('.detail')
+      const text = offlineText(row.node, now, t)
+      if (detail && detail.textContent !== text) detail.textContent = text
+      continue
+    }
     if (row.node.status === null || row.node.status === 'needs') continue
     const age = cache.get(row.node.key)?.el.querySelector('.age')
     const text = formatAge(row.node.statusSince, now)
@@ -176,7 +233,7 @@ export function renderRows(tree: HTMLElement, rows: readonly Row[], marks: RowMa
   })
   const wanted = new Set(rows.map((row) => row.node.key))
   for (const key of [...cache.keys()]) if (!wanted.has(key)) cache.delete(key)
-  refreshAges(rows, marks.now)
+  refreshAges(rows, marks.now, t)
 
   const selected = marks.selectedKey ? cache.get(marks.selectedKey)?.el : undefined
   if (selected) {

@@ -1,6 +1,8 @@
 import { assert, test } from 'orca/testing'
-import { buildTree, displayPath, shortBranch, splitPath } from './tree'
-import type { RepoInfo, TreeNode, WorktreeInfo } from './types'
+import { resolveHost, splitByHost, tagHost, type HostData } from './hosts'
+import { needsHosts, needsKeys, statusCounts } from './panel/rows'
+import { buildHostTree, buildTree, displayPath, hostKey, migrateKey, shortBranch, splitPath, withHostNode } from './tree'
+import type { HostInfo, RepoInfo, TreeNode, WorktreeInfo } from './types'
 
 const HOME = '/Users/me'
 
@@ -21,6 +23,7 @@ function worktree(repoId: string, path: string, fields: Partial<WorktreeInfo> = 
     pinned: false,
     archived: false,
     hostId: 'local',
+    identityKey: null,
     status: null,
     statusSince: null,
     ...fields
@@ -118,4 +121,142 @@ test('path helpers', () => {
   assert.equal(displayPath(HOME, HOME), '~')
   assert.equal(displayPath('/opt/x', HOME), '/opt/x')
   assert.equal(displayPath('/Users/meow', HOME), '/Users/meow')
+})
+
+// ---------------------------------------------------------------- hosts
+
+function host(id: string, name: string, kind: HostInfo['kind'], online = true): HostInfo {
+  const detail = kind === 'local' ? 'local' : kind === 'ssh' ? 'ssh' : `server · ${name}`
+  return { id, name, kind, online, detail, lastSeenAt: null }
+}
+
+const mac = host('local', 'Mac', 'local')
+const build = host('ssh-1', 'build-01', 'ssh')
+const server = host('env-1', '172.16.1.30', 'environment')
+
+function data(worktrees: WorktreeInfo[], repoList: RepoInfo[] = repos): HostData {
+  return { repos: repoList, worktrees, hasStatus: worktrees.every((entry) => entry.status !== null) }
+}
+
+function flat(nodes: readonly TreeNode[]): TreeNode[] {
+  return nodes.flatMap((node) => [node, ...flat(node.children)])
+}
+
+test('worktrees are grouped by the host that owns them, and a project goes under each host it has a worktree on', () => {
+  const onBuild = worktree('asr', `${audio}/asr-server`, { hostId: 'ssh-1' })
+  const { hosts, parts } = splitByHost([mac, build], repos, [...singleWorktrees.filter((entry) => entry.repoId !== 'asr'), onBuild])
+  assert.deepEqual(hosts.map((entry) => entry.id), ['local', 'ssh-1'])
+  assert.deepEqual(parts.get('ssh-1')?.repos.map((repo) => repo.id), ['asr'])
+  assert.deepEqual(parts.get('ssh-1')?.worktrees.map((entry) => entry.id), [onBuild.id])
+  assert.deepEqual(parts.get('local')?.repos.map((repo) => repo.id), ['home', 'ana', 'tts'])
+})
+
+test('a project with no worktrees stays on this machine; a worktree of an unlisted host gets an offline host of its own', () => {
+  const stray = worktree('ana', '/srv/x', { hostId: 'ssh-gone' })
+  const { hosts, parts } = splitByHost([mac], [repo('empty', '/e'), repo('ana', '/srv/x')], [stray])
+  assert.deepEqual(parts.get('local')?.repos.map((entry) => entry.id), ['empty'])
+  const extra = hosts.find((entry) => entry.id === 'ssh-gone')
+  assert.equal(extra?.online, false)
+  assert.equal(parts.get('ssh-gone')?.worktrees.length, 1)
+})
+
+test('there is one host node per host, local first, then by name, whatever the input order', () => {
+  const contents = [server, build, mac, host('ssh-0', 'alpha', 'ssh')].map((entry) => ({ host: entry, ...data([]) }))
+  assert.deepEqual(buildHostTree(contents, HOME).map((node) => node.label), ['Mac', '172.16.1.30', 'alpha', 'build-01'])
+  assert.deepEqual(buildHostTree(contents.slice().reverse(), HOME).map((node) => node.label), ['Mac', '172.16.1.30', 'alpha', 'build-01'])
+})
+
+test('the host level renders even with one host, and holds today’s folder tree', () => {
+  const nodes = buildHostTree([{ host: mac, ...data(singleWorktrees) }], HOME)
+  assert.equal(nodes.length, 1)
+  assert.equal(nodes[0].kind, 'host')
+  assert.equal(nodes[0].hostKind, 'local')
+  assert.equal(nodes[0].online, true)
+  assert.deepEqual(outline(nodes[0].children), outline(buildTree(repos, singleWorktrees, HOME)))
+})
+
+test('a host that is offline with no worktrees still shows, as a row with nothing under it', () => {
+  const [node] = buildHostTree([{ host: host('ssh-2', 'github-personal', 'ssh', false), ...data([], []) }], HOME)
+  assert.equal(node.online, false)
+  assert.deepEqual(node.children, [])
+})
+
+test('keys carry the host prefix, stay stable across builds, and never collide between hosts', () => {
+  const contents = [
+    { host: mac, ...data(singleWorktrees) },
+    { host: build, ...data(singleWorktrees.map((entry) => ({ ...entry, hostId: 'ssh-1' }))) }
+  ]
+  const keys = flat(buildHostTree(contents, HOME)).map((node) => node.key)
+  assert.equal(new Set(keys).size, keys.length)
+  assert.deepEqual(flat(buildHostTree(contents, HOME)).map((node) => node.key), keys)
+  assert.equal(keys.includes(hostKey('local')), true)
+  assert.equal(keys.filter((key) => key.startsWith('host:local/')).length > 0, true)
+  assert.equal(keys.filter((key) => key !== 'host:local' && key !== 'host:ssh-1').every((key) => key.startsWith('host:local/') || key.startsWith('host:ssh-1/')), true)
+})
+
+test('stored keys from before hosts move under the local host, once', () => {
+  assert.equal(migrateKey('dir:/Users/me/work'), 'host:local/dir:/Users/me/work')
+  assert.equal(migrateKey('repo:abc'), 'host:local/repo:abc')
+  assert.equal(migrateKey('wt:abc::/p'), 'host:local/wt:abc::/p')
+  assert.equal(migrateKey('host:ssh-1/repo:abc'), 'host:ssh-1/repo:abc')
+  assert.equal(migrateKey(migrateKey('repo:abc')), 'host:local/repo:abc')
+  const real = flat(buildHostTree([{ host: mac, ...data(singleWorktrees) }], HOME))
+  const old = flat(buildTree(repos, singleWorktrees, HOME))
+  assert.deepEqual(old.map((node) => migrateKey(node.key)), real.filter((node) => node.kind !== 'host').map((node) => node.key))
+})
+
+test('paired-server rows are tagged with the server’s host id', () => {
+  const tagged = tagHost([worktree('a', '/srv/a')], 'env-1')
+  assert.equal(tagged[0].hostId, 'env-1')
+})
+
+function needing(id: string, hostId: string): WorktreeInfo {
+  return worktree(id, `/srv/${id}`, { hostId, status: 'needs', statusSince: 5 })
+}
+
+test('an offline host keeps its last-known status and last-seen time', () => {
+  const lastKnown = { ...data([needing('a', 'env-1')], [repo('a', '/srv/a')]), seenAt: 1000 }
+  const down = resolveHost({ ...server, online: false }, null, lastKnown, 9000)
+  assert.equal(down.view.host.online, false)
+  assert.equal(down.view.host.lastSeenAt, 1000)
+  assert.equal(down.view.data.worktrees[0].status, 'needs')
+  assert.equal(down.snapshot, lastKnown, 'the remembered answer is not overwritten by a failure')
+  const failed = resolveHost(server, null, lastKnown, 9000)
+  assert.equal(failed.view.host.online, false, 'online host whose fetch failed is offline')
+  assert.equal(failed.view.data, lastKnown)
+})
+
+test('a host that answers shows what it answered and is remembered; one never seen has nothing', () => {
+  const fresh = data([needing('a', 'env-1')], [repo('a', '/srv/a')])
+  const up = resolveHost(server, fresh, null, 7000)
+  assert.equal(up.view.host.online, true)
+  assert.equal(up.view.host.lastSeenAt, 7000)
+  assert.equal(up.snapshot?.seenAt, 7000)
+  const never = resolveHost({ ...build, online: false }, null, null, 7000)
+  assert.equal(never.view.host.lastSeenAt, null)
+  assert.deepEqual(never.view.data.worktrees, [])
+})
+
+test('an offline host’s last-known needs is never counted by the attention bar, but is still shown', () => {
+  const nodes = buildHostTree(
+    [
+      { host: mac, ...data([needing('local-wt', 'local')], [repo('local-wt', '/srv/local-wt')]) },
+      { host: { ...server, online: false }, ...data([needing('gone', 'env-1')], [repo('gone', '/srv/gone')]) }
+    ],
+    HOME
+  )
+  const all = flat(nodes)
+  assert.equal(statusCounts(nodes).needs, 2, 'both are in the totals and chips')
+  assert.equal(all.filter((node) => node.status === 'needs').length, 2)
+  assert.equal(needsKeys(nodes).length, 1)
+  assert.deepEqual(needsHosts(nodes), ['local'])
+})
+
+test('a fresh host node replaces the old one in place and keeps the host order', () => {
+  const nodes = buildHostTree([mac, server].map((entry) => ({ host: entry, ...data([]) })), HOME)
+  const updated = buildHostTree([{ host: { ...server, online: false }, ...data([]) }], HOME)[0]
+  const next = withHostNode(nodes, updated)
+  assert.deepEqual(next.map((node) => [node.key, node.online]), [['host:local', true], ['host:env-1', false]])
+  const added = withHostNode(next, buildHostTree([{ host: host('env-0', '10.0.0.1', 'environment'), ...data([]) }], HOME)[0])
+  assert.deepEqual(added.map((node) => node.label), ['Mac', '10.0.0.1', '172.16.1.30'])
 })

@@ -1,6 +1,6 @@
 // Pure tree-view logic: which rows show, which indent guide is highlighted, where the keyboard
 // moves the selection, and which row is the focused workspace. No DOM here, so it is unit-tested.
-import { shortBranch } from '../tree'
+import { migrateKey, shortBranch } from '../tree'
 import { STATUSES, type TreeNode, type WorktreeStatus } from '../types'
 
 export interface Row {
@@ -10,6 +10,8 @@ export interface Row {
   readonly ancestors: readonly string[]
   readonly expandable: boolean
   readonly expanded: boolean
+  /** True under an offline host: the row shows last-known status, muted. */
+  readonly offline: boolean
 }
 
 /** A row's background colour: its own, else the nearest coloured row above it, so a folder tints its group. */
@@ -24,6 +26,16 @@ export function parseColors(stored: unknown): Record<string, string> {
   const valid = (entry: [string, unknown]): entry is [string, string] =>
     typeof entry[1] === 'string' && /^#[0-9a-f]{6}$/i.test(entry[1])
   return Object.fromEntries(Object.entries(stored).filter(valid))
+}
+
+/** Stored colours keyed the way hosts expect (see `migrateKey`); where two old keys map to one, the later wins. */
+export function migrateColors(colors: Readonly<Record<string, string>>): Record<string, string> {
+  return Object.fromEntries(Object.entries(colors).map(([key, color]) => [migrateKey(key), color]))
+}
+
+/** Stored collapse keys in host-prefixed form, without duplicates. */
+export function migrateCollapsed(keys: readonly string[]): string[] {
+  return [...new Set(keys.map(migrateKey))]
 }
 
 function matches(node: TreeNode, needle: string): boolean {
@@ -57,11 +69,44 @@ function prune(node: TreeNode, needle: string, statuses: StatusFilter, ancestorM
     : { ...node, children }
 }
 
-/** The tree as the text and status filters leave it. */
+/**
+ * The tree as the text and status filters leave it. A host always stays, whatever it holds: its row and
+ * summary are useful on their own, and an open one with nothing left shows "No worktrees match".
+ */
 export function filterTree(nodes: readonly TreeNode[], filter: string, statuses: StatusFilter = null): readonly TreeNode[] {
   const needle = filter.trim().toLowerCase()
   if (!needle && !statusFilterActive(statuses)) return nodes
-  return nodes.map((node) => prune(node, needle, statuses, false)).filter((node): node is TreeNode => !!node)
+  return nodes.flatMap((node) => {
+    if (node.kind !== 'host') return prune(node, needle, statuses, false) ?? []
+    const matched = needle !== '' && matches(node, needle)
+    const children = node.children
+      .map((child) => prune(child, needle, statuses, matched))
+      .filter((child): child is TreeNode => !!child)
+    return [children.length === node.children.length && children.every((child, index) => child === node.children[index]) ? node : { ...node, children }]
+  })
+}
+
+/** The placeholder row of an open host whose worktrees are all filtered out. */
+function emptyNode(host: TreeNode): TreeNode {
+  return {
+    key: `${host.key}/empty`,
+    kind: 'empty',
+    label: '',
+    detail: null,
+    path: '',
+    workspaceId: null,
+    workspaceName: null,
+    branch: null,
+    unread: false,
+    hostId: host.hostId,
+    hostKind: null,
+    online: null,
+    lastSeenAt: null,
+    identityKey: null,
+    status: null,
+    statusSince: null,
+    children: []
+  }
 }
 
 /**
@@ -75,14 +120,24 @@ export function visibleRows(
   statuses: StatusFilter = null
 ): Row[] {
   const filtering = filter.trim().length > 0 || statusFilterActive(statuses)
-  const walk = (list: readonly TreeNode[], ancestors: readonly string[]): Row[] =>
+  const holds = new Map(nodes.map((node) => [node.key, node.children.length]))
+  const walk = (list: readonly TreeNode[], ancestors: readonly string[], offline: boolean): Row[] =>
     list.flatMap((node) => {
-      const expandable = node.children.length > 0
-      const expanded = expandable && (filtering || !collapsed.has(node.key))
-      const row: Row = { node, depth: ancestors.length, ancestors, expandable, expanded }
-      return expanded ? [row, ...walk(node.children, [...ancestors, node.key])] : [row]
+      const host = node.kind === 'host'
+      // A host keeps its chevron while a filter hides all it holds, and keeps its own collapse state.
+      const expandable = node.children.length > 0 || (host && (holds.get(node.key) ?? 0) > 0)
+      const expanded = expandable && ((filtering && !host) || !collapsed.has(node.key))
+      // Under an offline host (and on its own row) everything shows muted, with last-known status.
+      const dark = offline || (host && node.online === false)
+      const row: Row = { node, depth: ancestors.length, ancestors, expandable, expanded, offline: dark }
+      if (!expanded) return [row]
+      const below = [...ancestors, node.key]
+      if (host && node.children.length === 0) {
+        return [row, { node: emptyNode(node), depth: below.length, ancestors: below, expandable: false, expanded: false, offline: dark }]
+      }
+      return [row, ...walk(node.children, below, dark)]
     })
-  return walk(filterTree(nodes, filter, statuses), [])
+  return walk(filterTree(nodes, filter, statuses), [], false)
 }
 
 /**
@@ -105,7 +160,8 @@ export interface NavResult {
 }
 
 /** Arrow-key behaviour of VS Code's explorer. */
-export function navigate(rows: readonly Row[], selectedKey: string | null, key: NavKey): NavResult {
+export function navigate(all: readonly Row[], selectedKey: string | null, key: NavKey): NavResult {
+  const rows = all.filter((row) => row.node.kind !== 'empty')
   if (rows.length === 0) return { selectedKey: null, toggle: null }
   const index = rows.findIndex((row) => row.node.key === selectedKey)
   const at = (i: number): NavResult => ({ selectedKey: rows[Math.max(0, Math.min(rows.length - 1, i))].node.key, toggle: null })
@@ -129,8 +185,11 @@ export interface FocusedWorkspace {
   readonly branch: string
 }
 
+/** The openable rows Orca's own window can be showing: not a paired server's, which opens in the server's window. */
 function workspaceNodes(nodes: readonly TreeNode[]): TreeNode[] {
-  return nodes.flatMap((node) => [...(node.workspaceId ? [node] : []), ...workspaceNodes(node.children)])
+  return nodes.flatMap((node) =>
+    node.hostKind === 'environment' ? [] : [...(node.workspaceId ? [node] : []), ...workspaceNodes(node.children)]
+  )
 }
 
 /**
@@ -221,19 +280,24 @@ export function selectedStatuses(selected: ReadonlySet<WorktreeStatus>): Worktre
   return STATUSES.filter((status) => selected.has(status))
 }
 
-/** Keys of the worktrees that need the user, in tree order (not hiding anything collapsed or filtered). */
+/** The hosts that are reachable: an offline host's last-known `needs` is never counted. */
+function onlineHosts(nodes: readonly TreeNode[]): TreeNode[] {
+  return nodes.filter((node) => !(node.kind === 'host' && node.online === false))
+}
+
+/** Keys of the worktrees that need the user, in tree order, on online hosts (not hiding anything collapsed or filtered). */
 export function needsKeys(nodes: readonly TreeNode[]): string[] {
   const keys: string[] = []
-  descend(nodes, (node) => {
+  descend(onlineHosts(nodes), (node) => {
     if (node.status === 'needs') keys.push(node.key)
   })
   return keys
 }
 
-/** The hosts that have a worktree needing the user. */
+/** The online hosts that have a worktree needing the user. */
 export function needsHosts(nodes: readonly TreeNode[]): string[] {
   const hosts = new Set<string>()
-  descend(nodes, (node) => {
+  descend(onlineHosts(nodes), (node) => {
     if (node.status === 'needs' && node.hostId !== null) hosts.add(node.hostId)
   })
   return [...hosts]

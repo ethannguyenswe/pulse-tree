@@ -32,8 +32,11 @@ const EN = {
     `${n} ${n === 1 ? 'worktree needs' : 'worktrees need'} you · ${hosts} ${hosts === 1 ? 'host' : 'hosts'}`,
   jump: 'Jump',
   offline: (ago: string) => `offline · ${ago}`,
-  reconnect: 'Reconnect',
-  hostOffline: (host: string, name: string) => `${host} is offline. Reconnect to open ${name}.`,
+  hostOnline: 'online',
+  hostOfflineWord: 'offline',
+  hostOffline: (host: string, name: string) => `${host} is offline, so ${name} cannot be opened.`,
+  openedRemote: (host: string, name: string) =>
+    `${name} was opened in ${host}’s own Orca window. A worktree on another host does not open in this one.`,
   noWorktreesMatch: 'No worktrees match',
   noStatusSource: 'Agent status is unavailable, so the status filter is hidden.',
   hostLocal: 'this computer'
@@ -71,8 +74,10 @@ const ZH: Strings = {
   attention: (n, hosts) => `${n} 个工作区需要你处理 · ${hosts} 台主机`,
   jump: '跳转',
   offline: (ago) => `离线 · ${ago}`,
-  reconnect: '重新连接',
-  hostOffline: (host, name) => `${host} 已离线，重新连接后才能打开 ${name}。`,
+  hostOnline: '在线',
+  hostOfflineWord: '离线',
+  hostOffline: (host, name) => `${host} 已离线，无法打开 ${name}。`,
+  openedRemote: (host, name) => `${name} 已在 ${host} 自己的 Orca 窗口中打开。其他主机上的工作区不会在本窗口打开。`,
   noWorktreesMatch: '没有匹配的工作区',
   noStatusSource: '读取不到 agent 状态，已隐藏状态筛选。',
   hostLocal: '本机'

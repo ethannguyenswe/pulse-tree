@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { mapStatus, parseCliWorktree, parseStatusRow, withStatus, type AgentReport, type StatusReport } from './parse'
+import { mapStatus, parseCliWorktree, parseConnection, parseHosts, parseStatusRow, withStatus, type AgentReport, type StatusReport } from './parse'
 
 const NOW = 1_800_000_000_000
 
@@ -112,4 +112,61 @@ test('withStatus tags each worktree from its ps row, and a worktree without one 
   assert.equal(base.status, null)
   const tagged = withStatus([base, other], new Map([['r::/a', report([agent('blocked', 5)])]]))
   assert.deepEqual(tagged.map((w) => [w.status, w.statusSince]), [['needs', 5], ['idle', null]])
+})
+
+// ---------------------------------------------------------------- hosts
+
+const HOST_LIST = JSON.stringify({
+  ok: true,
+  result: {
+    hosts: [
+      { kind: 'local', name: 'this machine', id: 'local', machineName: 'PhuongNT MBP', platform: 'darwin' },
+      { kind: 'ssh', name: 'github-personal', id: 'ssh-1', connected: false },
+      { kind: 'ssh', name: 'build-01', id: 'ssh-2', connected: true },
+      { kind: 'environment', name: '172.16.1.30', id: 'env-1', selector: '--environment 172.16.1.30' },
+      { kind: 'mystery', id: 'x' },
+      { kind: 'ssh', connected: true },
+      'junk'
+    ]
+  }
+})
+
+test('a host list gives local, ssh and paired-server hosts, with the detail the row shows', () => {
+  assert.deepEqual(parseHosts(HOST_LIST), [
+    { id: 'local', name: 'PhuongNT MBP', kind: 'local', online: true, detail: 'local', lastSeenAt: null },
+    { id: 'ssh-1', name: 'github-personal', kind: 'ssh', online: false, detail: 'ssh', lastSeenAt: null },
+    { id: 'ssh-2', name: 'build-01', kind: 'ssh', online: true, detail: 'ssh', lastSeenAt: null },
+    { id: 'env-1', name: '172.16.1.30', kind: 'environment', online: true, detail: 'server · 172.16.1.30', lastSeenAt: null }
+  ])
+})
+
+test('an SSH host is online only when it says connected, and bad host lists give null', () => {
+  const only = parseHosts(JSON.stringify({ ok: true, result: { hosts: [{ kind: 'ssh', id: 's', name: 's' }] } }))
+  assert.equal(only?.[0].online, false)
+  assert.equal(parseHosts('not json'), null)
+  assert.equal(parseHosts(JSON.stringify({ ok: false })), null)
+  assert.equal(parseHosts(JSON.stringify({ ok: true, result: {} })), null)
+})
+
+function runtime(fields: Record<string, unknown>): string {
+  return JSON.stringify({ ok: true, result: { runtime: fields } })
+}
+
+test('a paired server is connected only when its status says reachable and connected', () => {
+  assert.equal(parseConnection(runtime({ state: 'ready', reachable: true, connectionState: 'connected' })), true)
+  assert.equal(parseConnection(runtime({ state: 'ready', reachable: true, connectionState: 'reconnecting' })), false)
+  assert.equal(parseConnection(runtime({ reachable: false, connectionState: 'connected' })), false)
+  assert.equal(parseConnection(runtime({ reachable: true })), true)
+  assert.equal(parseConnection(runtime({})), null)
+  assert.equal(parseConnection('nope'), null)
+  assert.equal(parseConnection(JSON.stringify({ ok: false })), null)
+})
+
+test('a worktree carries its host and the identity a paired server opens it by', () => {
+  const row = { id: 'r::/p', repoId: 'r', path: '/p', hostId: 'ssh-2', identity: { key: 'wt2:local:abc' } }
+  assert.equal(parseCliWorktree(row)?.hostId, 'ssh-2')
+  assert.equal(parseCliWorktree(row)?.identityKey, 'wt2:local:abc')
+  const bare = parseCliWorktree({ id: 'r::/p', repoId: 'r', path: '/p' })
+  assert.equal(bare?.hostId, 'local')
+  assert.equal(bare?.identityKey, null)
 })

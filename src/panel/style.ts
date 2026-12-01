@@ -29,7 +29,7 @@ export const CSS = `
   --st-working: #2563eb;
   --st-done: #15803d;
   --st-idle: #8c8c8c;
-  /* Host connection dots, for the host rows of a later phase. */
+  /* Host connection dots. */
   --host-online: #16a34a;
   --host-offline: #9a9a9a;
 }
@@ -182,6 +182,31 @@ body {
 .row.needs { background: var(--st-needs-tint); }
 .row.needs:hover, .row.needs.selected, .row.needs.current { background: var(--st-needs-strong); }
 .row.needs.current { color: var(--orca-foreground); }
+/* A host row: the tree row plus 6px, semibold, with a divider above every host but the first. */
+.row.kind-host { height: ${ROW_HEIGHT + 6}px; font-weight: 600; }
+.tree > .row.kind-host:not(:first-child) { border-top: 1px solid var(--orca-border); }
+.row.kind-host .icon { position: relative; color: var(--orca-foreground); }
+.row.kind-host .detail { font-weight: 400; }
+.conn {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--orca-background);
+}
+.conn.on { background: var(--host-online); }
+.conn.off { background: var(--host-offline); }
+/* Under an offline host: muted, last-known status, nothing moving. */
+.row.offline { color: var(--orca-muted-foreground); }
+.row.offline .icon { color: var(--orca-muted-foreground); }
+.row.offline .status .glyph { opacity: 0.55; }
+.row.offline .chips { opacity: 0.6; }
+.row.offline .status .g-needs::after, .row.offline .g-working svg { animation: none; }
+.row.offline .needs-text { color: inherit; }
+.row.kind-empty { color: var(--orca-muted-foreground); font-size: 12px; font-style: italic; cursor: default; }
+.row.kind-empty:hover { background: transparent; }
 .row.needs .label { font-weight: 600; }
 .status {
   flex: none;
