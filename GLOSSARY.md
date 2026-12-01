@@ -26,3 +26,6 @@ _Avoid_: blocked, waiting, attention
 **Last-known status**: The Agent status an offline Host's Worktree had when the Host was last reachable. Shown muted; never counted as Needs you.
 
 **Status filter**: The user's choice of which Agent statuses the tree shows. The only way the tree hides Worktrees by status; nothing collapses or expands on its own because of status.
+
+**Host scope**: A temporary view of one Host's Worktrees with chosen Agent statuses, entered from that Host's status counts. It replaces the Status filter while open and is never stored.
+_Avoid_: host filter, focus mode

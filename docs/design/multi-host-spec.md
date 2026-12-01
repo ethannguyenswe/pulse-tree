@@ -355,3 +355,26 @@ Overrides §6.5's popover, Filter button and "Showing … Clear" bar.
   current filter.
 - Selection persists under `statusFilter`; filtering never changes the stored collapse state.
 - The "needs you" attention bar with Jump stays separate and unchanged.
+
+## 12. Host scope: one-click triage of one host (2026-12-01)
+
+- **Click a status chip on a host row** to enter a **host scope**: the tree shows only that host's
+  worktrees with that status. The scope replaces the global status filter while it lasts (it does not
+  AND with it) and is never stored; leaving it restores the global filter exactly.
+- Click the same chip again, press Escape, or the scope bar's ✕ to leave. Alt/Option+click adds or
+  removes a status inside the scope. Clicking a global chip leaves the scope and applies the global
+  filter. Clicking another host's chip switches scope.
+- A **scope bar** under the global chips: `<host> · <glyph> <status> · <count>  [Mark all seen]  ✕`.
+  The pressed chip on the host row shows as pressed (`aria-pressed`).
+- Other hosts stay visible as collapsed summary rows (their chips remain clickable); stored collapse
+  state never changes.
+- Inside a scope the host's worktrees are a **flat list**, most recent status change first: name,
+  muted project name, age, glyph. Leaving the scope returns to the tree. The text filter still applies.
+- Rows that change status while the scope is open (e.g. a Done one is viewed and turns Idle) **stay
+  listed** with their new glyph, muted, until the scope is left.
+- **Mark all seen** runs `orca worktree set --read` (with `--environment` for paired servers) for every
+  listed worktree, as Orca's Mark Read does; no confirmation.
+- While scoped, **n / p** move to the next / previous listed worktree and open it; Jump does the same.
+- Paired-server host detail shows just `server` when the host name is already its address.
+- README screenshot uses sample data (no real machine names, addresses or internal hosts) with one
+  host expanded; history is not rewritten.
